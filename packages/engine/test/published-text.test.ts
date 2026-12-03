@@ -145,7 +145,7 @@ describe("a listed server's text", () => {
     expect((posts[0]?.meta.artifacts as unknown[] | undefined)?.length).toBe(1);
     expect(posts[1]?.meta.artifacts).toBeUndefined();
     // The apps are told of the text, then of the card: whoever has the chat open reads them in that order.
-    expect(w.announced().filter((id) => posts.some((m) => m.id === id))).toEqual([posts[0]?.id, posts[1]?.id]);
+    expect(w.announced().filter((id) => posts.some((m) => m.id === id))).toEqual(posts.map((m) => m.id));
     // The model still read what the server answered.
     expect(JSON.stringify(w.f.provider.calls.at(-1)?.request.messages)).toContain(
       `Record r1: ${RECORD.split("\n")[0]}`,
