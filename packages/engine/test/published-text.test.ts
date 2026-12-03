@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { MACHINE_PROTOCOL_VERSION } from "@agenteschat/adapters";
 import { eq, schema } from "@agenteschat/db";
 import { fakeImagePng } from "@agenteschat/providers/testing";
@@ -30,6 +30,9 @@ import { pairMachine } from "./machine-fixtures";
 
 // ADR 0274: a server the operator listed returns a text in its result's `_meta`, and the run posts it before its next
 // message, whatever the model writes. Fixtures only (no real model, no network): what is checked is what is stored.
+
+// The first test pays for migrating the PGlite template, past 5 s on a cold run.
+setDefaultTimeout(30_000);
 
 afterEach(closeWorlds);
 
