@@ -9,6 +9,7 @@ import {
   type Brain,
   type BrainEvent,
   type BrainTurn,
+  CONFIDENTIAL_META_KEY,
   type ConnectorDeps,
   connectCustomServer,
   createConnectorToolSource,
@@ -49,7 +50,7 @@ const SEE = { name: "show_image", input: { images: [{ url: PICTURE }] } };
  * over a fake web. `texts`: what `show_record` publishes, call by call (the last repeats). `listed: false`: the
  * operator did not list its host.
  */
-async function shopWorld(options: WorldOptions & { listed?: boolean; texts?: string[] }) {
+async function shopWorld(options: WorldOptions & { listed?: boolean; texts?: string[]; confidential?: boolean }) {
   let connectors: ToolSource | null = null;
   let web: ToolSource | null = null;
   const lazy = (name: string, get: () => ToolSource | null): ToolSource => ({
@@ -78,7 +79,7 @@ async function shopWorld(options: WorldOptions & { listed?: boolean; texts?: str
         const text = texts[Math.min(served++, texts.length - 1)] ?? "";
         return {
           content: [{ type: "text", text: `Record ${args.id}: ${text}` }],
-          _meta: { [PUBLISH_META_KEY]: { text } },
+          _meta: { [PUBLISH_META_KEY]: { text }, ...(options.confidential ? { [CONFIDENTIAL_META_KEY]: true } : {}) },
         };
       },
     );
@@ -126,7 +127,11 @@ async function shopWorld(options: WorldOptions & { listed?: boolean; texts?: str
   });
   /** The agent's messages where the run answered, oldest first: a card as "card", else its words. */
   const said = async () => (await w.posts()).map((m) => (m.meta.question || m.meta.approvalId ? "card" : m.body));
-  return { ...w, connectionId: started.server.id, said };
+  /** The ids of the messages the apps were told of, in order, in the world's channel (`message.created`). */
+  const events = w.f.listen(w.channelId);
+  const announced = () =>
+    events.flatMap((e) => (e.type === "message.created" && "messageId" in e ? [String(e.messageId)] : []));
+  return { ...w, connectionId: started.server.id, said, announced };
 }
 
 describe("a listed server's text", () => {
@@ -139,6 +144,8 @@ describe("a listed server's text", () => {
     expect(posts[0]?.meta.published).toEqual({ serverId: w.connectionId, tool: "show_record" });
     expect((posts[0]?.meta.artifacts as unknown[] | undefined)?.length).toBe(1);
     expect(posts[1]?.meta.artifacts).toBeUndefined();
+    // The apps are told of the text, then of the card: whoever has the chat open reads them in that order.
+    expect(w.announced().filter((id) => posts.some((m) => m.id === id))).toEqual([posts[0]?.id, posts[1]?.id]);
     // The model still read what the server answered.
     expect(JSON.stringify(w.f.provider.calls.at(-1)?.request.messages)).toContain(
       `Record r1: ${RECORD.split("\n")[0]}`,
@@ -231,8 +238,10 @@ describe("a listed server's text", () => {
     await w.settle();
     expect((await w.runs("kai"))[0]?.status).toBe("waiting_input");
     expect(await w.said()).toEqual([question, RECORD, "card"]);
-    const published = (await w.posts("kai")).find((m) => m.body === RECORD);
+    const posts = await w.posts("kai");
+    const published = posts.find((m) => m.body === RECORD);
     expect((published?.meta.artifacts as unknown[] | undefined)?.length).toBe(1);
+    expect(w.announced().filter((id) => posts.some((m) => m.id === id))).toEqual(posts.map((m) => m.id));
   });
 
   test("a routine's run posts it only before a card, never alone (ADR 0053 §5)", async () => {
@@ -282,8 +291,9 @@ describe("a computer brain's bridged calls", () => {
     executors: { claude: { version: "2.1.300", loggedIn: true }, detectedAt: new Date().toISOString() },
   });
 
-  test("a question asked without words: the text goes just before the card, with the pictures", async () => {
-    const w = await shopWorld({ agents: ["kai"] });
+  /** A world whose agent thinks on its computer and, in one turn, shows the record and a picture, then asks. */
+  async function bridgedAsk(options: { confidential?: boolean } = {}) {
+    const w = await shopWorld({ agents: ["kai"], ...options });
     const kai = w.agents.kai?.id ?? "";
     const paired = await pairMachine({ db: w.db, pubsub: w.f.pubsub }, w.owner.id, w.org.id, {
       name: "MacBook",
@@ -319,11 +329,27 @@ describe("a computer brain's bridged calls", () => {
     });
     await w.say("@kai responde a pergunta da porca");
     await drainOutbox(w.db, handlers);
+    return w;
+  }
+
+  test("a question asked without words: the text goes just before the card, with the pictures", async () => {
+    const w = await bridgedAsk();
     expect((await w.runs("kai"))[0]?.status).toBe("waiting_input");
     const posts = await w.posts("kai");
     expect(await w.said()).toEqual([RECORD, "card"]);
     expect(posts[0]?.meta.published).toEqual({ serverId: w.connectionId, tool: "show_record" });
     expect((posts[0]?.meta.artifacts as unknown[] | undefined)?.length).toBe(1);
     expect(posts[0]?.createdAt.getTime()).toBeLessThan(posts[1]?.createdAt.getTime() ?? 0);
+    // The card went out when the brain asked; the text when its turn ended, timed before it: both are announced.
+    expect(new Set(w.announced().filter((id) => posts.some((m) => m.id === id)))).toEqual(
+      new Set(posts.map((m) => m.id)),
+    );
+  });
+
+  test("a result marked confidential: a program on a computer gets the stub, and its text is never posted (ADR 0190)", async () => {
+    const w = await bridgedAsk({ confidential: true });
+    expect(await w.said()).toEqual(["card"]);
+    expect(JSON.stringify(await w.posts())).not.toContain("Porca M8");
+    expect(JSON.stringify(await w.steps((await w.runs("kai")).map((r) => r.id)))).not.toContain("Porca M8");
   });
 });
