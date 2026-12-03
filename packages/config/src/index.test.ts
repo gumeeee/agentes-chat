@@ -257,9 +257,12 @@ describe("loadConfig", () => {
     ]);
     expect(redactConfig(two).MCP_CALLER_IDENTITY).toBe("********");
     // ADR 0274: a port narrows the rule to one origin; it is matched against the address's `host` as is.
-    const ported = loadConfig({ ...valid, MCP_CALLER_IDENTITY: `172.18.0.1:8765=${secret},tools.example.com=${padded}` });
+    const ported = loadConfig({
+      ...valid,
+      MCP_CALLER_IDENTITY: `10.0.0.5:8765=${secret},tools.example.com=${padded}`,
+    });
     expect([...mcpCallerIdentity(ported)]).toEqual([
-      ["172.18.0.1:8765", secret],
+      ["10.0.0.5:8765", secret],
       ["tools.example.com", padded],
     ]);
     for (const malformed of [
