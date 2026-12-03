@@ -46,8 +46,11 @@ export interface EnvVarDefinition {
 const DSN = /^https?:\/\/[^@/\s]+@[^/\s]+\/(?:[^\s]*\/)?\d+$/;
 const DSN_MESSAGE = "must be a DSN such as https://<key>@errors.example.com/1";
 
-/** `host=secret` pairs: a bare lower-case host name, and a secret of 32 characters or more with no comma or space. */
-const HOST_NAME = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*";
+/**
+ * `host=secret` pairs: a lower-case host name, with a port or not (ADR 0274), and a secret of 32 characters or more with
+ * no comma or space.
+ */
+const HOST_NAME = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::[0-9]{1,5})?";
 const HOST_SECRET = `${HOST_NAME}=[^\\s,]{32,}`;
 const HOST_SECRETS = new RegExp(`^${HOST_SECRET}(?:,${HOST_SECRET})*$`);
 
@@ -960,7 +963,7 @@ export const envVars = {
       .string()
       .regex(HOST_SECRETS, {
         error:
-          "must be host=secret pairs separated by commas, with no spaces: a lower-case host name, and a secret of at least 32 characters",
+          "must be host=secret pairs separated by commas, with no spaces: a lower-case host name with an optional :port, and a secret of at least 32 characters",
       })
       .refine((value) => {
         const hosts = value.split(",").map((pair) => pair.slice(0, pair.indexOf("=")));
@@ -968,7 +971,7 @@ export const envVars = {
       }, "names a host more than once")
       .optional(),
     description:
-      "MCP servers of your own that are told, verifiably, who is calling (ADR 0181), as `host=secret` pairs separated by commas: the host name of a server connected by address in Settings › Connectors (lower case, with no scheme, port or path) and a secret of at least 32 characters that the server holds too (`openssl rand -base64 48`). Every tool call an agent makes to that server carries, in the request's `params._meta[\"chat.agentes/caller\"]`, a statement signed with the secret (a JWT, HS256): this instance, the workspace, the agent, the run, the connection and the person the run acts for, good for 60 seconds. With it the server can refuse a call that doesn't come from the workspaces and agents it expects, even one that carries its key. Only over https on the default port; a host that isn't listed gets nothing. Unset (default): no call carries it.",
+      "MCP servers of your own that are told, verifiably, who is calling (ADR 0181), as `host=secret` pairs separated by commas: the host name of a server connected by address in Settings › Connectors (lower case, with no scheme or path; with its port, as `host:port`, when its address names one) and a secret of at least 32 characters that the server holds too (`openssl rand -base64 48`). Every tool call an agent makes to that server carries, in the request's `params._meta[\"chat.agentes/caller\"]`, a statement signed with the secret (a JWT, HS256): this instance, the workspace, the agent, the run, the connection and the person the run acts for, good for 60 seconds. With it the server can refuse a call that doesn't come from the workspaces and agents it expects, even one that carries its key. Only over https; a host that isn't listed gets nothing. A listed server may also post a text as the agent before the run's next message, with no model in between: links stay live and only credentials are masked (ADR 0274). Its reads also count as vouched for the confidential lock, and it may mark results confidential (ADR 0190). Unset (default): no call carries it.",
     section: "Connectors",
     example: "tools.example.com=<output of openssl rand -base64 48>",
     secret: true,

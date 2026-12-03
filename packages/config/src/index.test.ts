@@ -245,7 +245,7 @@ describe("loadConfig", () => {
     );
   });
 
-  test("MCP_CALLER_IDENTITY: host=secret pairs, a bare lower-case host and a long secret, each host once, never shown", () => {
+  test("MCP_CALLER_IDENTITY: host=secret pairs, a lower-case host with or without a port and a long secret, each host once, never shown", () => {
     const secret = "s".repeat(32);
     const padded = `${"p".repeat(30)}==`;
     expect(loadConfig(valid).MCP_CALLER_IDENTITY).toBeUndefined();
@@ -256,11 +256,20 @@ describe("loadConfig", () => {
       ["mcp.example.org", padded],
     ]);
     expect(redactConfig(two).MCP_CALLER_IDENTITY).toBe("********");
+    // ADR 0274: a port narrows the rule to one origin; it is matched against the address's `host` as is.
+    const ported = loadConfig({ ...valid, MCP_CALLER_IDENTITY: `172.18.0.1:8765=${secret},tools.example.com=${padded}` });
+    expect([...mcpCallerIdentity(ported)]).toEqual([
+      ["172.18.0.1:8765", secret],
+      ["tools.example.com", padded],
+    ]);
     for (const malformed of [
       `tools.example.com=${"s".repeat(31)}`,
       `Tools.example.com=${secret}`,
       `https://tools.example.com=${secret}`,
-      `tools.example.com:8443=${secret}`,
+      `tools.example.com:=${secret}`,
+      `tools.example.com:84a=${secret}`,
+      `tools.example.com:123456=${secret}`,
+      `tools.example.com:8443:1=${secret}`,
       `tools.example.com/mcp=${secret}`,
       `tools.example.com.=${secret}`,
       `tools.example.com=${secret}, mcp.example.org=${secret}`,
