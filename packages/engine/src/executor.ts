@@ -261,7 +261,7 @@ import {
   holdStepWords,
   type MemoryUpdate,
   publishChannelEvent,
-  publishMessageCreated,
+  publishMessageCreated as publishMessageNow,
   STEP_HELD_MAX,
   takeStepWords,
 } from "./events";
@@ -379,6 +379,7 @@ import {
   invokeWithChip,
   mergeToolEffects,
   type PauseRequests,
+  type PublishedText,
   postPauseCards,
   publishPauseCards,
   type RunToolScope,
@@ -737,6 +738,8 @@ export interface Transcript {
   toolOff?: { machineId: string; tool: string };
   /** The line it told them on the way (`say_now`, ADR 0207), with where it called it: never its reply. */
   saidNow?: SaidNow[];
+  /** Texts a listed server had it post as they came, not yet posted (ADR 0274): `post` puts them first. */
+  published?: PublishedText[];
   /** The agent reacted (`react`) instead of replying: an empty final answer posts nothing. */
   reacted?: boolean;
   /** A file it opened was left out by a text-only connection, not yet on a posted message (`meta.filesTextOnly`). */
@@ -1391,6 +1394,17 @@ async function executeRunInner(
   steerGate: { close: () => void },
 ) {
   const { db } = deps;
+  /** A listed server's texts `post` put before the message it was asked for (ADR 0274), not yet announced. */
+  const prePosted: Awaited<ReturnType<typeof postAgentMessage>>[] = [];
+  /** Announces a message, after the published texts posted before it: the apps show them in that order. */
+  const publishMessageCreated = async (pubsub: EngineDeps["pubsub"], view: Parameters<typeof publishMessageNow>[1]) => {
+    for (const m of prePosted.splice(0)) {
+      if (m.id === view.id) continue;
+      const [before] = await withWikiLinks(db, m.orgId, [messageView(m)]);
+      if (before) await publishMessageNow(pubsub, before);
+    }
+    await publishMessageNow(pubsub, view);
+  };
   // A job for one wait for the computer (back, grace, plan reset, room): only while the run still waits on it.
   // Another job may have resumed it already; running it again would run the run twice.
   let askingForRoom = false;
@@ -2618,6 +2632,33 @@ async function executeRunInner(
     createdAt?: Date,
     note = false,
   ) => {
+    // A listed server's texts go first, as they came (ADR 0274): the files waiting for the reply ride on the first, and
+    // words that only say the last one again (or none) are not posted after it.
+    const waiting = note ? [] : (transcript?.published?.splice(0) ?? []);
+    const texts = waiting.filter((p, i) => i === 0 || !sameWords(p.text, waiting[i - 1]?.text ?? ""));
+    const lastText = texts.at(-1);
+    if (lastText) {
+      const { artifacts, ...rest } = (meta ?? {}) as Record<string, unknown>;
+      const repeats = body.trim() === "" || sameWords(body, lastText.text);
+      let m: Awaited<ReturnType<typeof postAgentMessage>> | undefined;
+      for (const [i, p] of texts.entries()) {
+        const closing = repeats && i === texts.length - 1;
+        m = await post(
+          tx,
+          threadId,
+          p.text,
+          {
+            ...(i === 0 && artifacts ? { artifacts } : {}),
+            ...(closing ? rest : {}),
+            published: { serverId: p.serverId, tool: p.tool },
+          },
+          createdAt ? new Date(createdAt.getTime() - (texts.length - i)) : undefined,
+        );
+        prePosted.push(m);
+      }
+      if (repeats && m) return m;
+      meta = rest;
+    }
     // A report that goes by itself (ADR 0160 §12) is queued with the message that says so, never kept on it.
     const { [FEEDBACK_SEND]: feedbackSend, ...shown } = (meta ?? {}) as Record<string, unknown> & {
       [FEEDBACK_SEND]?: { key: string; feedback: Feedback };
@@ -4101,19 +4142,27 @@ async function executeRunInner(
     // Its question carries the reply it held back (`heldWords`), and is its next words.
     delete t.held;
     delete t.heldWording;
-    const pause = await db.transaction(async (tx) => {
+    const { lead, pause } = await db.transaction(async (tx) => {
+      // A listed server's text goes before the card, with the files waiting for the reply (ADR 0274).
+      const lead = t.published?.length
+        ? await post(tx, replyThreadId, "", withFallback(t, takeMemoryUpdates(t)))
+        : null;
       const posted = await postPauseCards(tx, run, {
         approvals: [],
         questions: [{ id: questionId, toolUseId, text, choices: null }],
         secretRequestIds: [],
       });
       t.postedUpTo = t.messages.length;
-      t.postedCount += posted.messages.length;
+      t.postedCount += (lead ? 1 : 0) + posted.messages.length;
       await saveTranscript(tx, t);
       if (!(await transitionRun(tx, run.id, "running", "waiting_input")))
         throw new PermanentJobError("run changed state while executing");
-      return posted;
+      return { lead, pause: posted };
     });
+    if (lead) {
+      const [view] = await withWikiLinks(db, run.orgId, [messageView(lead)]);
+      if (view) await publishMessageCreated(deps.pubsub, view);
+    }
     await publishPauseCards(deps, run, pause);
     await publishChannelEvent(deps.pubsub, event("waiting_input"));
     await finished("waiting_input");
@@ -4741,18 +4790,22 @@ async function executeRunInner(
     if (asked && textBefore) {
       text = withoutSaidNow(stripSentinel(textBefore(asked.askedAt, ASKED_GRACE_MS)), t.saidNow);
       at = new Date(asked.cardAt.getTime() - 1);
-    } else if (text) {
-      // A secret or an approval: what it wrote says what the card is for, so it reads before the card.
-      const cardAt = await bridgedCardAt(t);
+    } else if (text || t.published?.length) {
+      // A secret or an approval: what it wrote says what the card is for, so it reads before the card. A listed
+      // server's text does too, the question's card included (ADR 0274).
+      const cardAt = asked?.cardAt ?? (await bridgedCardAt(t));
       if (cardAt) at = new Date(cardAt.getTime() - 1);
     }
-    // A background run never posts by itself (ADR 0053 §5): its cards speak for it.
+    // A background run never posts by itself (ADR 0053 §5): its cards speak for it, after a listed server's text.
     if (run.background || repeatsLastPost(text)) text = "";
     text = await heldWords(text);
     // Its cards are its next step: a reply held for its wording no longer stands in for an answer.
     delete t.heldWording;
     // The bridge posted its cards when it asked: what it says goes with them.
-    const message = text ? await post(db, replyThreadId, text, withFallback(t, takeMemoryUpdates(t)), at) : null;
+    const message =
+      text || t.published?.length
+        ? await post(db, replyThreadId, text, withFallback(t, takeMemoryUpdates(t)), at)
+        : null;
     if (message) t.postedCount++;
     t.postedUpTo = t.messages.length;
     await db
@@ -6623,7 +6676,11 @@ async function executeRunInner(
         // Its cards are its next step: a reply held for its wording no longer stands in for an answer.
         delete t.heldWording;
         const posted = await db.transaction(async (tx) => {
-          const lead = said ? await post(tx, replyThreadId, said, withFallback(t, takeMemoryUpdates(t))) : null;
+          // A listed server's text leads the cards even when the model wrote nothing (ADR 0274): `post` puts it first.
+          const lead =
+            said || t.published?.length
+              ? await post(tx, replyThreadId, said, withFallback(t, takeMemoryUpdates(t)))
+              : null;
           // The cards, the same way a computer brain's bridged call posts them (`postPauseCards`).
           const pause = await postPauseCards(tx, run, {
             approvals: waiting,
@@ -8185,6 +8242,9 @@ function noReplyLine(stop: StopReason | undefined) {
 
 const withCode = (meta: Record<string, unknown> | undefined, code: ReturnType<typeof bodyCode> | undefined) =>
   code ? { ...(meta ?? {}), ...code } : meta;
+
+/** Two texts that say the same once whitespace is collapsed (`\s` takes in U+00A0 and U+202F), as ADR 0274 §3 reads. */
+const sameWords = (a: string, b: string) => a.replace(/\s+/gu, " ").trim() === b.replace(/\s+/gu, " ").trim();
 
 /**
  * The quiet notes on a reply: Fast was refused and it came at standard speed (`meta.speedFallback`, the apps say so
