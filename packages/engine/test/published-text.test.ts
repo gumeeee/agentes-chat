@@ -187,6 +187,9 @@ describe("a listed server's text", () => {
     await w.say("@kai mostra os três");
     await w.settle();
     expect(await w.said()).toEqual(["Primeiro.", "Segundo.", "card"]);
+    // The first text goes out ahead of the message it was posted for, and is announced ahead of it too.
+    const posts = await w.posts("kai");
+    expect(w.announced().filter((id) => posts.some((m) => m.id === id))).toEqual(posts.map((m) => m.id));
   });
 
   test("a server the operator did not list changes nothing", async () => {
