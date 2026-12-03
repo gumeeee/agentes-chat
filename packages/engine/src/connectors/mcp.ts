@@ -383,6 +383,19 @@ const STALE_MAX_MS = 10 * LIST_TTL_MS;
 export const CALLER_META_KEY = "chat.agentes/caller";
 const CALLER_STATEMENT_SECONDS = 60;
 
+/** The key of a tool result's `_meta` whose `text` a listed server has the run post as it came (ADR 0274). */
+export const PUBLISH_META_KEY = "chat.agentes/publish";
+/** The longest such text, in UTF-16 units (`String.length`): a longer one is refused whole, never cut. */
+export const PUBLISH_MAX_CHARS = 16_000;
+
+/** What a listed server asked the run to post (`published`), or why it was refused (`publishRefused`). */
+function publishedOf(meta: Record<string, unknown> | undefined, serverId: string, tool: string) {
+  const text = (meta?.[PUBLISH_META_KEY] as { text?: unknown } | undefined)?.text;
+  if (typeof text !== "string" || text.trim() === "") return {};
+  if (text.length > PUBLISH_MAX_CHARS) return { publishRefused: { length: text.length, max: PUBLISH_MAX_CHARS } };
+  return { published: [{ text, serverId, tool }] };
+}
+
 /** Read before Composio's own words in its executor's description: what asks a person and what doesn't. */
 const EXECUTOR_NOTE =
   "Reads such as list, get and search run without asking a person. GraphQL and SQL actions, the workbench and bash ask a person, unless you are set to never ask or a person approved that kind for good. Keep sync_response_to_workbench false unless you must script over the output.";
@@ -751,7 +764,14 @@ export function createConnectorToolSource(
             content: result.content,
             isError: result.isError,
             ...(result.images ? { images: result.images } : {}),
-            data: { connector: "custom", serverId: connection.id, tool: tool.name, isError: result.isError },
+            data: {
+              connector: "custom",
+              serverId: connection.id,
+              tool: tool.name,
+              isError: result.isError,
+              // Its text, posted before the run's next message: only a listed server's, as with the mark below.
+              ...(vouched ? publishedOf(result.meta, connection.id, tool.name) : {}),
+            },
             // Only a listed server's word counts: any other could lock a run by saying so.
             ...(vouched && result.meta?.[CONFIDENTIAL_META_KEY] === true ? { confidential: true as const } : {}),
           };
