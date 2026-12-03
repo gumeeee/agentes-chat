@@ -31,7 +31,9 @@ after the card. Measured on one instance, 8 of 33 cards in a day went out withou
 4. Files waiting for the reply (ADR 0217) go on the published text's message.
 5. The model never writes the text, but every rule of the run's own posts applies to it: credentials are masked as in
    any reply (ADR 0053 §3, ADR 0117), the right hand's scrub (ADR 0137 §4), `readOutside`, confidential threads. The
-   message says where it came from (`meta.published`: connection and tool).
+   message says where it came from (`meta.published`: connection and tool). A result the server also marks
+   confidential (ADR 0190) publishes nothing: its stub keeps the result's `data`, and a computer brain's run would post
+   the text in the clear.
 6. A background run posts it only right before a card or a hand-off, never alone. Otherwise ADR 0053 §5 stands.
 7. A text over 16,000 UTF-16 units is refused whole, and the tool's step says so. Nothing is cut.
 8. The tool's `content` is unchanged: the model still reads what the server answered.

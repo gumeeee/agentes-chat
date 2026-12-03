@@ -769,8 +769,11 @@ export function createConnectorToolSource(
               serverId: connection.id,
               tool: tool.name,
               isError: result.isError,
-              // Its text, posted before the run's next message: only a listed server's, as with the mark below.
-              ...(vouched ? publishedOf(result.meta, connection.id, tool.name) : {}),
+              // Its text, posted before the run's next message: only a listed server's, as with the mark below. A
+              // confidential result publishes nothing: the stub that stands in for it keeps `data` (ADR 0190 §6).
+              ...(vouched && result.meta?.[CONFIDENTIAL_META_KEY] !== true
+                ? publishedOf(result.meta, connection.id, tool.name)
+                : {}),
             },
             // Only a listed server's word counts: any other could lock a run by saying so.
             ...(vouched && result.meta?.[CONFIDENTIAL_META_KEY] === true ? { confidential: true as const } : {}),
