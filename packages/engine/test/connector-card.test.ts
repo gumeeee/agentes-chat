@@ -175,3 +175,21 @@ describe("a listed server's card", () => {
     );
   });
 });
+
+// plataforma-ferramentas (PLF-01), pelo run de verdade: o juiz não diz "sim" a nenhum grupo, e o do conector entra.
+test("conector sempre carregado num run: the custom connector's group is kept even when the judge loads nothing", async () => {
+  const w = await adsWorld({
+    agents: ["kai"],
+    setup: { toolsOnDemand: true },
+    script: { kai: [{ calls: [TOTALS] }, { text: "ok" }] },
+  });
+  await w.say("@kai como foram as vendas ontem?");
+  await w.settle();
+  const [context] = await w.db
+    .select()
+    .from(schema.agentRunSteps)
+    .where(eq(schema.agentRunSteps.kind, "context"));
+  const groups = context?.data.toolGroups as { kept?: string[]; groups?: string[] } | undefined;
+  expect(groups?.kept?.some((g) => g.startsWith("custom:"))).toBe(true);
+  expect(JSON.stringify(w.f.provider.calls[0]?.request.tools?.map((t) => t.name))).toContain("ads_totals");
+});

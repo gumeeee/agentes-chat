@@ -6,6 +6,7 @@ import {
   connectorGroups,
   createAgent,
   createFakeJudge,
+  CARD_MADE_NOTE,
   createToolGateway,
   describeCapabilities,
   drainOutbox,
@@ -526,4 +527,45 @@ test("conector sempre carregado: each custom connection of the agent is one grou
 test("sem conector igual: no custom connection, no group kept; a non-custom app connection (Sentry) still asks", () => {
   expect(connectorGroups(tools())).toEqual([]);
   expect(connectorGroups([])).toEqual([]);
+});
+
+
+// Delta 2026-12-04 c (TRF-33): where ask_choices is listed but refuses (a run that lists every tool, nobody to pick),
+// the connector's card is dropped: no note to the model, nothing marked, and the model's own ask_choices still runs.
+test("cartão do conector recusado pelo ask_choices: nada marcado, o resultado segue igual", async () => {
+  f = await setup();
+  const asked: string[] = [];
+  const card = { title: "O que fazer", questions: [{ question: "Qual?", options: [{ label: "A" }, { label: "B" }] }] };
+  const gateway = createToolGateway({
+    sources: [
+      {
+        name: "fake",
+        tools: async () => [
+          tool("shop_totals", `custom:${SHOP}:read`, { connectionId: SHOP, execute: async () => ({ content: "totais", data: { choicesCard: card } }) }),
+          tool("ask_choices", "", {
+            inputSchema: { type: "object" },
+            execute: async () => {
+              asked.push("ask_choices");
+              return { content: "Nobody can pick on a card in this run.", isError: true };
+            },
+          }),
+        ],
+      },
+    ],
+  });
+  await grantScopes(f.db, f.org.id, f.agent.id, [{ connectionId: SHOP, scope: `custom:${SHOP}:read` }]);
+  const ctx = await ctxOf(f, ["*"]);
+  const call = (name: string, input: Record<string, unknown>) =>
+    gateway.invoke(ctx, { toolUseId: `tu_${Math.random()}`, name, input });
+  const first = await call("shop_totals", {});
+  expect(first.type === "result" ? first.output.content : "").toContain("totais");
+  const out = first.type === "result" ? first.output : null;
+  expect(out?.content).not.toContain(CARD_MADE_NOTE);
+  expect(out?.data?.choicesCard).toBeUndefined();
+  expect(out?.data?.artifact).toBeUndefined();
+  expect(asked).toEqual(["ask_choices"]);
+  // Not marked as made: the model's own ask_choices goes to the tool, not to the "already made" note.
+  const own = await call("ask_choices", card);
+  expect(own.type === "result" ? own.output.content : "").not.toBe(CARD_MADE_NOTE);
+  expect(asked).toEqual(["ask_choices", "ask_choices"]);
 });
