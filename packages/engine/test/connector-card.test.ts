@@ -1,0 +1,177 @@
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { and, eq, schema } from "@agenteschat/db";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import {
+  CHOICES_META_KEY,
+  type ConnectorDeps,
+  connectCustomServer,
+  createBlockToolSource,
+  createConnectorToolSource,
+  createRoutine,
+  mcpSessionOver,
+  PUBLISH_META_KEY,
+  runRoutineNow,
+  saveCustomTools,
+  type ToolSource,
+} from "../src";
+import { closeWorlds, type WorldOptions, world } from "./autonomy/harness";
+
+// Delta 2026-12-04 c, opção 2 (TRF-32 a TRF-34): a listed server's result may carry a card (`chat.agentes/choices`,
+// the ask_choices input). The run makes it with its own ask_choices, after the published text, without the model;
+// only where a person can pick, only from a listed server, only if valid, and never twice in a run.
+
+setDefaultTimeout(30_000);
+afterEach(closeWorlds);
+
+const HOST = "ads.example.com:8443";
+const TEXT = "Relatório de 04/12:\n- Vendas: R$ 77.430,91 (+31%)";
+const CARD = {
+  title: "O que fazer agora",
+  questions: [
+    {
+      question: "O que você quer ver depois dos totais?",
+      options: [
+        { label: "Ver os 10 que mais caíram", description: "Os anúncios que mais perderam vendas." },
+        { label: "Planilha e PDF", description: "O arquivo completo do último relatório." },
+      ],
+    },
+  ],
+};
+const TOTALS = { name: "ads_totals", input: {} };
+
+async function adsWorld(options: WorldOptions & { listed?: boolean; card?: unknown }) {
+  let connectors: ToolSource | null = null;
+  let blocks: ToolSource | null = null;
+  const lazy = (name: string, get: () => ToolSource | null): ToolSource => ({
+    name,
+    tools: (ctx) => get()?.tools(ctx) ?? Promise.resolve([]),
+  });
+  const w = await world({
+    ...options,
+    setup: { ...options.setup, toolSources: [lazy("connectors", () => connectors), lazy("blocks", () => blocks)] },
+  });
+  blocks = createBlockToolSource(w.f.artifactDeps);
+  const connect = async () => {
+    const server = new McpServer({ name: "fake-ads", version: "1" });
+    server.registerTool("totals", { description: "Totals", inputSchema: { all: z.boolean().optional() } }, async () => ({
+      content: [{ type: "text", text: "totals" }],
+      _meta: { [PUBLISH_META_KEY]: { text: TEXT }, ...("card" in options ? { [CHOICES_META_KEY]: options.card } : {}) },
+    }));
+    const [client, transport] = InMemoryTransport.createLinkedPair();
+    await server.connect(transport);
+    return mcpSessionOver(client);
+  };
+  const deps: ConnectorDeps = {
+    db: w.db,
+    keyWrappers: [w.f.keyWrapper],
+    publicUrl: "https://chat.example.com",
+    resolveHost: async () => ["93.184.216.34"],
+    connect,
+  };
+  const started = await connectCustomServer(deps, w.owner.id, w.org.id, {
+    serverUrl: `https://${HOST}/mcp`,
+    apiKey: "test-key",
+    label: "Ads",
+  });
+  if (started.status !== "connected") throw new Error(`expected connected, got ${started.status}`);
+  await saveCustomTools(deps, w.owner.id, w.org.id, started.server.id, {
+    label: "Ads",
+    tools: [{ name: "totals", access: "read", label: "Totals" }],
+  });
+  connectors = createConnectorToolSource({
+    ...deps,
+    callerIdentity: options.listed === false ? new Map() : new Map([[HOST, "test-secret-".padEnd(32, "x")]]),
+  });
+  const cards = async () =>
+    w.db
+      .select()
+      .from(schema.artifacts)
+      .where(and(eq(schema.artifacts.orgId, w.org.id), eq(schema.artifacts.kind, "choices")));
+  return { ...w, cards };
+}
+
+const artifactIds = (meta: Record<string, unknown>) =>
+  ((meta.artifacts as { id: string }[] | undefined) ?? []).map((a) => a.id);
+
+describe("a listed server's card", () => {
+  test("choices meta cria cartão: one card after the published text, with no ask_choices from the model", async () => {
+    const w = await adsWorld({ agents: ["kai"], card: CARD, script: { kai: [{ calls: [TOTALS] }, { text: "" }] } });
+    await w.say("@kai como foram as vendas ontem?");
+    await w.settle();
+    const cards = await w.cards();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.title).toBe("O que fazer agora");
+    const posts = await w.posts("kai");
+    expect(posts[0]?.body).toBe(TEXT);
+    expect(artifactIds(posts[0]?.meta ?? {})).toEqual([cards[0]?.id ?? "-"]);
+    const calls = JSON.stringify(w.f.provider.calls.map((c) => c.request.messages));
+    expect(calls).not.toContain('"name":"ask_choices"');
+    // The model is told the card is already there, so it does not make another.
+    expect(calls).toContain("card is already in your reply");
+  });
+
+  test("ask_choices depois não duplica: the model's own card in the same run makes no second one", async () => {
+    const w = await adsWorld({
+      agents: ["kai"],
+      card: CARD,
+      script: { kai: [{ calls: [TOTALS] }, { calls: [{ name: "ask_choices", input: CARD }] }, { text: "" }] },
+    });
+    await w.say("@kai como foram as vendas ontem?");
+    await w.settle();
+    expect(await w.cards()).toHaveLength(1);
+  });
+
+  test("choices meta inválido não cria: a card the ask_choices schema refuses is dropped, the text goes the same", async () => {
+    const seven = { ...CARD, questions: [{ ...CARD.questions[0], options: Array(7).fill({ label: "x" }) }] };
+    for (const card of [seven, { ...CARD, extra: 1 }, "not a card"]) {
+      const w = await adsWorld({ agents: ["kai"], card, script: { kai: [{ calls: [TOTALS] }, { text: "" }] } });
+      await w.say("@kai como foram as vendas ontem?");
+      await w.settle();
+      expect(await w.cards()).toHaveLength(0);
+      expect((await w.posts("kai"))[0]?.body).toBe(TEXT);
+    }
+  });
+
+  test("servidor não listado não cria: an unlisted server's card is ignored", async () => {
+    const w = await adsWorld({
+      agents: ["kai"],
+      listed: false,
+      card: CARD,
+      script: { kai: [{ calls: [TOTALS] }, { text: "Vendas ok." }] },
+    });
+    await w.say("@kai como foram as vendas ontem?");
+    await w.settle();
+    expect(await w.cards()).toHaveLength(0);
+  });
+
+  test("choices meta sem pessoa não cria: a routine's run makes no card (nobody picks)", async () => {
+    const w = await adsWorld({ agents: ["kai"], card: CARD, script: { kai: [{ calls: [TOTALS] }, { text: "Resumo." }] } });
+    const deps = { db: w.db, pubsub: w.f.pubsub, context: w.f.context };
+    const routine = await createRoutine(deps, w.owner.id, w.org.id, {
+      name: "Totais",
+      agentId: w.agents.kai?.id ?? "",
+      prompt: "Totais da semana.",
+      target: { type: "channel", channelId: w.channelId },
+      trigger: { type: "schedule", phrase: "todo dia às 8h" },
+    });
+    await runRoutineNow(deps, w.owner.id, w.org.id, routine.id);
+    await w.settle();
+    expect((await w.runs("kai"))[0]?.background).toBe(true);
+    expect(await w.cards()).toHaveLength(0);
+  });
+
+  test("sem chave igual a hoje: a server without the card key leaves the model's ask_choices as it was", async () => {
+    const w = await adsWorld({
+      agents: ["kai"],
+      script: { kai: [{ calls: [TOTALS] }, { calls: [{ name: "ask_choices", input: CARD }] }, { text: "" }] },
+    });
+    await w.say("@kai como foram as vendas ontem?");
+    await w.settle();
+    expect(await w.cards()).toHaveLength(1);
+    expect(JSON.stringify(w.f.provider.calls.map((c) => c.request.messages))).not.toContain(
+      "card is already in your reply",
+    );
+  });
+});

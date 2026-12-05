@@ -640,6 +640,11 @@ const stubbed = (output: ToolOutput): ToolOutput => ({
 /** A source of tools slower than this to list is told (`ToolContext.slowSource`): a run waits on its tools. */
 export const SLOW_TOOL_SOURCE_MS = 500;
 
+/** `blocks.ts` ASK_CHOICES_TOOL, named here so the gateway does not import the blocks (and what they import). */
+const ASK_CHOICES = "ask_choices";
+/** What the model reads after a connector's call that made its card (Delta 2026-12-04 c, TRF-34). */
+export const CARD_MADE_NOTE = "The card is already in your reply (the connector made it): don't call ask_choices for it.";
+
 export function createToolGateway(deps: {
   sources: ToolSource[];
   now?: () => Date;
@@ -780,13 +785,40 @@ export function createToolGateway(deps: {
   }
 
   /** A connector's call counts toward its usage (ADR 0103), whatever it returned. `approvalsGiven` 1: an approved one. */
+  /**
+   * Runs whose card a listed connector made (TRF-34): the model's own `ask_choices` in the same run makes no second.
+   * ponytail: in memory, per process; a run resumed after a restart could show a second card. A run store if it does.
+   */
+  const connectorCards = new Set<string>();
+
+  /**
+   * A listed connector's card (`data.choicesCard`, connectors/mcp.ts `CHOICES_META_KEY`), made with the run's own
+   * `ask_choices`: listed only where someone can pick (blocks.ts), checked by its schema, stored like the model's.
+   * Anything else (no one to pick, invalid, a second one) is dropped, and the connector's result goes on as it was.
+   */
+  async function withConnectorCard(output: ToolOutput, ctx: ToolContext): Promise<ToolOutput> {
+    if (!output.data || !("choicesCard" in output.data)) return output;
+    const { choicesCard: card, ...data } = output.data;
+    const plain = { ...output, data };
+    const ask = (await allTools(ctx)).get(ASK_CHOICES);
+    if (!ask || !ctx.runId || connectorCards.has(ctx.runId) || output.isError) return plain;
+    if (typeof card !== "object" || card === null || validateJson(ask.inputSchema, card).length > 0) return plain;
+    const made = await outputOf(ask, card as Record<string, unknown>, ctx);
+    if (made.isError || !made.data?.artifact) return plain;
+    connectorCards.add(ctx.runId);
+    return { ...output, content: `${output.content}\n\n${CARD_MADE_NOTE}`, data: { ...data, ...made.data } };
+  }
+
   async function run(
     tool: ToolDefinition,
     input: Record<string, unknown>,
     ctx: ToolContext,
     approvalsGiven = 0,
   ): Promise<ToolOutput> {
-    const output = await outputOf(tool, input, ctx);
+    if (tool.name === ASK_CHOICES && ctx.runId && connectorCards.has(ctx.runId)) return { content: CARD_MADE_NOTE };
+    const output = tool.connectionId
+      ? await withConnectorCard(await outputOf(tool, input, ctx), ctx)
+      : await outputOf(tool, input, ctx);
     if (tool.connector) {
       const { orgId, agentId } = ctx;
       const errors = output.isError ? 1 : 0;

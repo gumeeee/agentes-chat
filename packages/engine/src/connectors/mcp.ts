@@ -388,6 +388,13 @@ export const PUBLISH_META_KEY = "chat.agentes/publish";
 /** The longest such text, in UTF-16 units (`String.length`): a longer one is refused whole, never cut. */
 export const PUBLISH_MAX_CHARS = 16_000;
 
+/**
+ * The key of a tool result's `_meta` holding a card, the input of `ask_choices`, that a listed server has the run show
+ * after its text (Delta 2026-12-04 c, opção 2). Carried as `data.choicesCard`; the tool gateway makes it with the run's
+ * own `ask_choices`, so it is validated, stored and gated (someone must be able to pick) exactly like the model's.
+ */
+export const CHOICES_META_KEY = "chat.agentes/choices";
+
 /** What a listed server asked the run to post (`published`), or why it was refused (`publishRefused`). */
 function publishedOf(meta: Record<string, unknown> | undefined, serverId: string, tool: string) {
   const text = (meta?.[PUBLISH_META_KEY] as { text?: unknown } | undefined)?.text;
@@ -773,6 +780,9 @@ export function createConnectorToolSource(
               // confidential result publishes nothing: the stub that stands in for it keeps `data` (ADR 0190 §6).
               ...(vouched && result.meta?.[CONFIDENTIAL_META_KEY] !== true
                 ? publishedOf(result.meta, connection.id, tool.name)
+                : {}),
+              ...(vouched && result.meta?.[CONFIDENTIAL_META_KEY] !== true && result.meta?.[CHOICES_META_KEY] !== undefined
+                ? { choicesCard: result.meta[CHOICES_META_KEY] }
                 : {}),
             },
             // Only a listed server's word counts: any other could lock a run by saying so.
