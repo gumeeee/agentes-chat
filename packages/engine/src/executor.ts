@@ -442,6 +442,7 @@ import { linkRunChecks, runChecksForReply } from "./team-actions";
 import { carriesCredential, cliErrorWords, maskCredentials, maskCredentialsExcept, scrubSignIns } from "./tool-detail";
 import {
   chooseToolGroups,
+  connectorGroups,
   keptToolGroups,
   type PreviousRun,
   previousRunHere,
@@ -2343,6 +2344,7 @@ async function executeRunInner(
           const keep = [
             ...kept.used,
             ...kept.listed,
+            ...connectorGroups(granted),
             ...(live ? [LIVE_FILES_GROUP, ...(media ? [toolGroupKey({ scope: "drive:read" })] : [])] : []),
           ];
           const choice = await chooseToolGroups(judge, {

@@ -3,6 +3,7 @@ import { asc, eq, schema } from "@agenteschat/db";
 import { systemText } from "@agenteschat/providers";
 import {
   chooseToolGroups,
+  connectorGroups,
   createAgent,
   createFakeJudge,
   createToolGateway,
@@ -489,4 +490,40 @@ test("a run whose judge lists the browser starts the agent's browser while it th
   await drainOutbox(f.db, f.handlers);
   expect(f.provider.calls).toHaveLength(2);
   expect(warmed).toHaveLength(1);
+});
+
+
+// plataforma-ferramentas (PLF-01 a PLF-03): the agent's own custom connector is loaded on every run, without the judge.
+const SHOP = "3c2b1a09-8877-4665-a544-332211009988";
+const OTHER = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+test("conector sempre carregado: each custom connection of the agent is one group, kept without the judge", async () => {
+  const own = [
+    tool("shop_sales", `custom:${SHOP}:read`, { connectionId: SHOP }),
+    tool("shop_drops", `custom:${SHOP}:read`, { connectionId: SHOP }),
+    tool("crm_find", `custom:${OTHER}:read`, { connectionId: OTHER }),
+  ];
+  expect(connectorGroups([...tools(), ...own])).toEqual([`custom:${SHOP}`, `custom:${OTHER}`]);
+  const asked: string[] = [];
+  const judge = createFakeJudge((kind, _id, _state, q) => {
+    if (kind === "tool_groups") asked.push(JSON.stringify(q.instructions));
+    return 0.1;
+  });
+  const input = {
+    orgId: "o",
+    agent: { name: "Ada", role: "Ads", instructions: "" },
+    message: "como foram as vendas ontem?",
+    recent: [],
+    tools: [...tools(), ...own],
+  };
+  const chosen = await chooseToolGroups(judge, { ...input, keep: connectorGroups(input.tools) });
+  expect(chosen.kept).toEqual([`custom:${SHOP}`, `custom:${OTHER}`]);
+  expect(chosen.groups).toEqual(expect.arrayContaining([`custom:${SHOP}`, `custom:${OTHER}`]));
+  // juiz segue para os outros grupos: browser, issues, sentry and wiki are still asked; the connectors are not
+  expect(Object.keys(chosen.scores).sort()).toEqual(["browser", "issues", "sentry", "wiki"]);
+  expect(asked.some((q) => q.includes("shop_sales"))).toBe(false);
+});
+
+test("sem conector igual: no custom connection, no group kept; a non-custom app connection (Sentry) still asks", () => {
+  expect(connectorGroups(tools())).toEqual([]);
+  expect(connectorGroups([])).toEqual([]);
 });

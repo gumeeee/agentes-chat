@@ -204,6 +204,15 @@ export async function recentForJudge(
  * that. Past the hour the cache is cold anyway: only what was used stays, and a greeting after computer work no longer
  * carries the computer's tools. A miss costs one `find_tools` search.
  */
+/**
+ * The agent's own custom connectors, one group each (`custom:<connectionId>`): every run loads them without the judge
+ * (plataforma-ferramentas, PLF-01). Its only tools are the connector's, and a new run that must look for them first
+ * spends a find_tools on every request. Other groups (apps, the browser, the wiki) are still judged.
+ */
+export function connectorGroups(tools: ToolDefinition[]): string[] {
+  return [...new Set(tools.filter((t) => t.connectionId).map(toolGroupKey))].filter((g) => g.startsWith("custom:"));
+}
+
 export function keptToolGroups(
   previous: PreviousRun | null,
   tools: ToolDefinition[],
