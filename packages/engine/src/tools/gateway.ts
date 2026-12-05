@@ -643,7 +643,9 @@ export const SLOW_TOOL_SOURCE_MS = 500;
 /** `blocks.ts` ASK_CHOICES_TOOL, named here so the gateway does not import the blocks (and what they import). */
 const ASK_CHOICES = "ask_choices";
 /** What the model reads after a connector's call that made its card (Delta 2026-12-04 c, TRF-34). */
-export const CARD_MADE_NOTE = "The card is already in your reply (the connector made it): don't call ask_choices for it.";
+// Ends the turn as ask_choices does (blocks.ts): with the card made, the model has nothing left to do.
+export const CARD_MADE_NOTE =
+  "The card is already in your reply (the connector made it): don't call ask_choices for it. Their pick reaches you as their next message: end your turn now.";
 
 export function createToolGateway(deps: {
   sources: ToolSource[];

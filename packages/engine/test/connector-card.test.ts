@@ -111,6 +111,12 @@ describe("a listed server's card", () => {
     expect(calls).not.toContain('"name":"ask_choices"');
     // The model is told the card is already there, so it does not make another.
     expect(calls).toContain("card is already in your reply");
+    // Smoke B2d (Tráfego GL, 05/12): with only "don't call ask_choices" the model went on calling other agents.
+    // The note ends the turn as ask_choices does, after the connector's <external_data> block.
+    const result = JSON.stringify(w.f.provider.calls.at(-1)?.request.messages);
+    expect(result).toMatch(
+      /<\/external_data>[^<]*don't call ask_choices for it\. Their pick reaches you as their next message: end your turn now\./,
+    );
   });
 
   test("ask_choices depois não duplica: the model's own card in the same run makes no second one", async () => {
