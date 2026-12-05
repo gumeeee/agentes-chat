@@ -790,6 +790,8 @@ export function createToolGateway(deps: {
    * ponytail: in memory, per process; a run resumed after a restart could show a second card. A run store if it does.
    */
   const connectorCards = new Set<string>();
+  /** Runs whose model already made a card: a connector's card after it is dropped (only that; the model's own go on). */
+  const modelCards = new Set<string>();
 
   /**
    * A listed connector's card (`data.choicesCard`, connectors/mcp.ts `CHOICES_META_KEY`), made with the run's own
@@ -801,11 +803,12 @@ export function createToolGateway(deps: {
     const { choicesCard: card, ...data } = output.data;
     const plain = { ...output, data };
     const ask = (await allTools(ctx)).get(ASK_CHOICES);
-    if (!ask || !ctx.runId || connectorCards.has(ctx.runId) || output.isError) return plain;
+    const runId = ctx.runId;
+    if (!ask || !runId || connectorCards.has(runId) || modelCards.has(runId) || output.isError) return plain;
     if (typeof card !== "object" || card === null || validateJson(ask.inputSchema, card).length > 0) return plain;
     const made = await outputOf(ask, card as Record<string, unknown>, ctx);
     if (made.isError || !made.data?.artifact) return plain;
-    connectorCards.add(ctx.runId);
+    connectorCards.add(runId);
     return { ...output, content: `${output.content}\n\n${CARD_MADE_NOTE}`, data: { ...data, ...made.data } };
   }
 
@@ -819,6 +822,7 @@ export function createToolGateway(deps: {
     const output = tool.connectionId
       ? await withConnectorCard(await outputOf(tool, input, ctx), ctx)
       : await outputOf(tool, input, ctx);
+    if (tool.name === ASK_CHOICES && ctx.runId && !output.isError && output.data?.artifact) modelCards.add(ctx.runId);
     if (tool.connector) {
       const { orgId, agentId } = ctx;
       const errors = output.isError ? 1 : 0;

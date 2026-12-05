@@ -41,7 +41,7 @@ const CARD = {
 };
 const TOTALS = { name: "ads_totals", input: {} };
 
-async function adsWorld(options: WorldOptions & { listed?: boolean; card?: unknown }) {
+async function adsWorld(options: WorldOptions & { listed?: boolean; card?: unknown; error?: boolean }) {
   let connectors: ToolSource | null = null;
   let blocks: ToolSource | null = null;
   const lazy = (name: string, get: () => ToolSource | null): ToolSource => ({
@@ -57,6 +57,7 @@ async function adsWorld(options: WorldOptions & { listed?: boolean; card?: unkno
     const server = new McpServer({ name: "fake-ads", version: "1" });
     server.registerTool("totals", { description: "Totals", inputSchema: { all: z.boolean().optional() } }, async () => ({
       content: [{ type: "text", text: "totals" }],
+      ...(options.error ? { isError: true } : {}),
       _meta: { [PUBLISH_META_KEY]: { text: TEXT }, ...("card" in options ? { [CHOICES_META_KEY]: options.card } : {}) },
     }));
     const [client, transport] = InMemoryTransport.createLinkedPair();
@@ -123,6 +124,32 @@ describe("a listed server's card", () => {
     expect(await w.cards()).toHaveLength(1);
   });
 
+  test("ask_choices antes não duplica: the model's own card first, then the connector's card is dropped", async () => {
+    const w = await adsWorld({
+      agents: ["kai"],
+      card: CARD,
+      script: { kai: [{ calls: [{ name: "ask_choices", input: CARD }] }, { calls: [TOTALS] }, { text: "" }] },
+    });
+    await w.say("@kai como foram as vendas ontem?");
+    await w.settle();
+    expect(await w.cards()).toHaveLength(1);
+  });
+
+  test("sem chave, dois ask_choices do modelo seguem como hoje: two cards, nothing blocked", async () => {
+    const ask = { calls: [{ name: "ask_choices", input: CARD }] };
+    const w = await adsWorld({ agents: ["kai"], script: { kai: [ask, { calls: [TOTALS] }, ask, { text: "" }] } });
+    await w.say("@kai como foram as vendas ontem?");
+    await w.settle();
+    expect(await w.cards()).toHaveLength(2);
+  });
+
+  test("resultado com erro não cria: a connector's failed call makes no card, even with the card key", async () => {
+    const w = await adsWorld({ agents: ["kai"], card: CARD, error: true, script: { kai: [{ calls: [TOTALS] }, { text: "" }] } });
+    await w.say("@kai como foram as vendas ontem?");
+    await w.settle();
+    expect(await w.cards()).toHaveLength(0);
+  });
+
   test("choices meta inválido não cria: a card the ask_choices schema refuses is dropped, the text goes the same", async () => {
     const seven = { ...CARD, questions: [{ ...CARD.questions[0], options: Array(7).fill({ label: "x" }) }] };
     for (const card of [seven, { ...CARD, extra: 1 }, "not a card"]) {
@@ -160,6 +187,11 @@ describe("a listed server's card", () => {
     await w.settle();
     expect((await w.runs("kai"))[0]?.background).toBe(true);
     expect(await w.cards()).toHaveLength(0);
+    // The connector's result goes on whole: no card to make is not an error.
+    const results = (await w.db.select().from(schema.agentRunSteps))
+      .filter((s) => s.kind === "tool_result")
+      .map((s) => s.data as { name: string; content: string; isError: boolean });
+    expect(results.find((r) => r.name === "ads_totals")).toMatchObject({ isError: false, content: "totals" });
   });
 
   test("sem chave igual a hoje: a server without the card key leaves the model's ask_choices as it was", async () => {
