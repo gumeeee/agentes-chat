@@ -319,4 +319,31 @@ describe("context.reflect", () => {
     expect(await items()).toEqual(before);
     expect(await reflections()).toEqual([state]);
   });
+
+  test("a lesson about an agent without memory:write is dropped; the rest of the thread is kept", async () => {
+    f = await setup();
+    const qa = await qaAgent();
+    await revoke(f.agent.id, "memory:write");
+    // Only people and @qa wrote here; the thread still names @dev.
+    const root = await postPersonMessage({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, f.general.id, {
+      body: "@qa check the release notes @dev wrote",
+    });
+    await agentSays(qa.id, "I checked the release notes.", root.id);
+    lessonsAbout = ["dev", "qa"];
+    const r = await reflectThread(f.context, { orgId: f.org.id, threadRootId: root.id });
+    expect(r.skipped).toBeUndefined();
+    expect(r.rejected).toEqual([
+      { content: "@dev writes the release notes in Portuguese.", reason: "no_memory_write" },
+    ]);
+    const kept = await items();
+    expect(kept.some((i) => i.content.startsWith("@dev"))).toBe(false);
+    expect(kept.filter((i) => i.agentId === f.agent.id)).toEqual([]);
+    expect(kept.some((i) => i.content === "@qa writes the release notes in Portuguese." && i.agentId === qa.id)).toBe(
+      true,
+    );
+    expect(kept.some((i) => i.content === "Releases go out on Fridays.")).toBe(true);
+    expect(
+      await f.db.select().from(schema.contextProposals).where(eq(schema.contextProposals.agentId, f.agent.id)),
+    ).toEqual([]);
+  });
 });

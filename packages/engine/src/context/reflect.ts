@@ -132,7 +132,7 @@ export function parseReflectOutput(text: string): ReflectOutput {
 export interface ReflectResult {
   skipped?: "missing" | "cap_reached" | "nothing_new" | "right_hand" | "no_memory_write";
   results: ConsolidateResult[];
-  rejected: { content: string; reason: "secret" | "permissions" | "no_sources" }[];
+  rejected: { content: string; reason: "secret" | "permissions" | "no_sources" | "no_memory_write" }[];
   proposals: string[];
 }
 
@@ -252,6 +252,11 @@ export async function reflectThread(
     }
     const aboutAgent =
       item.kind === "lesson" && item.scope === "agent" ? (agentByHandle.get(about[n] ?? "") ?? null) : null;
+    // A lesson for an agent with "Lembrar" off is dropped, not proposed (ADR 0120, addendum of 2026-12-07).
+    if (aboutAgent && !(await writesMemory(db, input.orgId, aboutAgent))) {
+      out.rejected.push({ content: item.content, reason: "no_memory_write" });
+      continue;
+    }
 
     const evidence: Evidence[] = [];
     let trusted = true;
