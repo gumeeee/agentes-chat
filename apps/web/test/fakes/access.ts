@@ -26,7 +26,7 @@ const BUILTINS: { scope: string; label: string; tools: FakeTool[] }[] = [
     scope: "memory:write",
     label: "Memória",
     tools: [
-      tool("memory_remember", "Lembrar", "Guarda fatos e preferências."),
+      tool("remember", "Lembrar", "Guarda fatos e preferências."),
       tool("memory_search", "Buscar na memória", "Consulta o que já aprendeu.", true),
     ],
   },
