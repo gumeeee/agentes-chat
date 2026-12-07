@@ -417,6 +417,34 @@ describe("context.reflect", () => {
     expect(reflectCalls()).toBe(0);
     expect(await items()).toEqual([]);
   });
+
+  test("reflect skips a long thread whose agent without memory:write wrote only before the newest 400 replies", async () => {
+    f = await setup();
+    const qa = await qaAgent();
+    await revoke(qa.id, "memory:write");
+    const root = await postPersonMessage({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, f.general.id, {
+      body: "@dev please write the release notes in Portuguese",
+    });
+    await agentSays(qa.id, "I checked the release notes.", root.id);
+    const at = Date.now();
+    await f.db.insert(schema.messages).values(
+      Array.from({ length: 400 }, (_, i) => ({
+        orgId: f.org.id,
+        channelId: f.general.id,
+        threadId: root.id,
+        authorType: "agent" as const,
+        authorAgentId: f.agent.id,
+        body: i === 399 ? "Done, the release notes are up." : `Release notes, part ${i + 1}.`,
+        createdAt: new Date(at + 60_000 + i * 1000),
+      })),
+    );
+    const before = await items();
+    const r = await reflectThread(f.context, { orgId: f.org.id, threadRootId: root.id });
+    expect([r.skipped, r.results, r.proposals]).toEqual(["no_memory_write", [], []]);
+    expect(reflectCalls()).toBe(0);
+    expect(await items()).toEqual(before);
+    expect(await reflections()).toEqual([]);
+  });
 });
 
 describe("a refused approval", () => {

@@ -1,4 +1,4 @@
-import { and, type Database, desc, eq, inArray, isNull, schema, sql } from "@agenteschat/db";
+import { and, type Database, desc, eq, inArray, isNotNull, isNull, or, schema, sql } from "@agenteschat/db";
 import { currentHandles } from "../agents";
 import { cutText, cutTextEnd } from "../format";
 import { announceMessageMemories } from "../message-memories";
@@ -30,7 +30,7 @@ import {
   resolveSummaryModel,
 } from "./summaries";
 
-const { threadReflections, messageReactions, agents, contextItems } = schema;
+const { threadReflections, messageReactions, messages, agents, contextItems } = schema;
 
 export const REFLECT_DEFAULTS = { maxPerThread: 5, everyMessages: 20, idleMinutes: 120 };
 
@@ -192,9 +192,21 @@ export async function reflectThread(
   // its conversations. What it keeps is what it saves itself, for that person alone (`rightHandKeeps`).
   if (orgAgents.some((a) => isRightHand(a) && agentIds.includes(a.id))) return { ...out, skipped: "right_hand" };
   // An agent with "Lembrar" off wrote here: nothing is kept from the thread, for anyone, and it isn't marked as read, so
-  // a later message of that agent keeps it out too (ADR 0120, addendum of 2026-12-07).
-  for (const id of agentIds)
-    if (!(await writesMemory(db, input.orgId, id))) return { ...out, skipped: "no_memory_write" };
+  // a later message of that agent keeps it out too (ADR 0120, addendum of 2026-12-07). Every agent that wrote in the
+  // thread counts, also one past the newest replies `loadThread` reads.
+  const writers = await db
+    .selectDistinct({ id: messages.authorAgentId })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.orgId, input.orgId),
+        or(eq(messages.id, input.threadRootId), eq(messages.threadId, input.threadRootId)),
+        isNull(messages.deletedAt),
+        isNotNull(messages.authorAgentId),
+      ),
+    );
+  for (const { id } of writers)
+    if (id && !(await writesMemory(db, input.orgId, id))) return { ...out, skipped: "no_memory_write" };
   const agentByHandle = new Map(orgAgents.map((a) => [a.handle, a.id]));
   const handleOf = new Map(orgAgents.map((a) => [a.id, a.handle]));
 
