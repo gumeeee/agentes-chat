@@ -9,6 +9,7 @@ import { getMessage, groupReactions } from "../messages";
 import { notifyReaction } from "../notification-producers";
 import { enqueue } from "../outbox";
 import type { Approval } from "../tools/gateway";
+import { writesMemory } from "../tools/scopes";
 import {
   type ConsolidateResult,
   changesPermissions,
@@ -45,6 +46,8 @@ export async function learnFromRefusal(
     channelId: approval.channelId,
     threadRootId: approval.threadRootId,
   });
+  // An agent that may not use `remember` keeps no lesson of it either (ADR 0120, addendum of 2026-12-07).
+  if (!(await writesMemory(deps.db, approval.orgId, approval.agentId))) return null;
   const reason = approval.reason?.trim();
   if (reason && (looksLikeSecret(reason) || (await changesPermissions(deps.judge, approval.orgId, reason))))
     return null;

@@ -3,6 +3,7 @@ import { and, eq, schema } from "@agenteschat/db";
 import { type ModelRequest, systemText, textOf } from "@agenteschat/providers";
 import {
   createAgent,
+  decideApproval,
   enableCaches,
   ensureRightHand,
   grantedScopeKeys,
@@ -406,5 +407,52 @@ describe("context.reflect", () => {
     );
     expect(reflectCalls()).toBe(0);
     expect(await items()).toEqual([]);
+  });
+});
+
+describe("a refused approval", () => {
+  /** The agent asks to merge a PR in `general`; the owner refuses it, with a reason. */
+  async function refuse() {
+    const [approval] = await f.db
+      .insert(schema.approvals)
+      .values({
+        orgId: f.org.id,
+        agentId: f.agent.id,
+        channelId: f.general.id,
+        threadRootId: crypto.randomUUID(),
+        toolUseId: "tool-1",
+        tool: "github_merge",
+        scope: "github:pr.merge",
+        params: { pr: 42 },
+        actionHash: "hash",
+        title: "Merge PR #42",
+        expiresAt: new Date(Date.now() + 86_400_000),
+      })
+      .returning();
+    await decideApproval({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, approval?.id ?? "", {
+      decision: "refuse",
+      reason: "wait for the release review first",
+    });
+  }
+  const proposals = () => f.db.select().from(schema.contextProposals);
+  const outcomes = () => f.db.select().from(schema.outcomes);
+
+  test("refused approval with memory:write: the agent keeps the lesson", async () => {
+    f = await setup();
+    await refuse();
+    const kept = await items();
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ scopeType: "agent", agentId: f.agent.id, kind: "lesson" });
+    expect(kept[0]?.content).toContain("wait for the release review first");
+    expect(await outcomes()).toHaveLength(1);
+  });
+
+  test("refused approval without memory:write: no memory and no proposal, the outcome is still recorded", async () => {
+    f = await setup();
+    await revoke(f.agent.id, "memory:write");
+    await refuse();
+    expect(await items()).toEqual([]);
+    expect(await proposals()).toEqual([]);
+    expect(await outcomes()).toMatchObject([{ kind: "approval_refused", agentId: f.agent.id }]);
   });
 });
