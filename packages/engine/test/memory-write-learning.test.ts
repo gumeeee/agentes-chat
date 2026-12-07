@@ -418,6 +418,27 @@ describe("context.reflect", () => {
     expect(await items()).toEqual([]);
   });
 
+  test("reflect skips a thread opened by an agent without memory:write", async () => {
+    f = await setup();
+    const qa = await qaAgent();
+    await revoke(qa.id, "memory:write");
+    const root = await f.db.transaction((tx) =>
+      insertMessage(tx, {
+        orgId: f.org.id,
+        channelId: f.general.id,
+        author: { type: "agent", agentId: qa.id, runId: crypto.randomUUID(), hop: 1 },
+        body: "Release notes for this week, @dev please translate them to Portuguese.",
+      }),
+    );
+    await agentSays(f.agent.id, "Done, the release notes are up in Portuguese.", root.id);
+    const before = await items();
+    const r = await reflectThread(f.context, { orgId: f.org.id, threadRootId: root.id });
+    expect([r.skipped, r.results, r.proposals]).toEqual(["no_memory_write", [], []]);
+    expect(reflectCalls()).toBe(0);
+    expect(await items()).toEqual(before);
+    expect(await reflections()).toEqual([]);
+  });
+
   test("reflect skips a long thread whose agent without memory:write wrote only before the newest 400 replies", async () => {
     f = await setup();
     const qa = await qaAgent();
@@ -565,6 +586,32 @@ describe("the weekly pass", () => {
       before?.disputed,
       null,
     ]);
+  });
+
+  test("promote with two agents without memory:write: neither gets a skill", async () => {
+    f = await setup();
+    await reusedHowTo();
+    const [note] = await items();
+    if (!note) throw new Error("no note");
+    const ops = await teammate("ops");
+    const { id: _id, ...copy } = note;
+    const [twin] = await f.db
+      .insert(schema.contextItems)
+      .values({ ...copy, agentId: ops, scopeId: ops })
+      .returning();
+    if (!twin) throw new Error("no twin");
+    // The same how-to, reused by ops in three finished turns as well: without the guard it would become ops' skill.
+    for (let i = 0; i < 3; i++) {
+      const used = await personRun("@dev the northwind models once more");
+      await addRunStep(f.db, used, "context", { memoryItems: [twin.id] });
+      await recordContextUse(f.db, f.org.id, used.id, [twin.id]);
+      await afterTurnDone(f.context, used, { judged: true, signal: "none" });
+    }
+    await revoke(f.agent.id, "memory:write");
+    await revoke(ops, "memory:write");
+    await consolidateOrg(f.context, f.org.id);
+    expect(await skillsOf()).toEqual([]);
+    expect(await f.db.select().from(schema.agentSkills).where(eq(schema.agentSkills.orgId, f.org.id))).toEqual([]);
   });
 
   /** Another agent of the team, with "Lembrar" like a new one. */
