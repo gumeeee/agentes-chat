@@ -4,10 +4,12 @@ import { type ModelRequest, systemText, textOf } from "@agenteschat/providers";
 import {
   createAgent,
   enableCaches,
+  ensureRightHand,
   grantedScopeKeys,
   insertMessage,
   learnRun,
   postPersonMessage,
+  RIGHT_HAND,
   reflectThread,
   type ToolContext,
   writesMemory,
@@ -237,6 +239,44 @@ describe("context.learn", () => {
   });
 });
 
+describe("the right hand", () => {
+  test("learn: the right hand denied remember learns nothing either", async () => {
+    f = await setup();
+    await ensureRightHand(f.db, f.org.id);
+    const [lodi] = await f.db
+      .select()
+      .from(schema.agents)
+      .where(and(eq(schema.agents.orgId, f.org.id), eq(schema.agents.builtin, RIGHT_HAND)));
+    if (!lodi) throw new Error("no right hand");
+    const msg = await insertMessage(f.db, {
+      orgId: f.org.id,
+      channelId: f.general.id,
+      author: { type: "person", userId: f.owner.id },
+      body: "@lodi the launch moved to Friday",
+    });
+    const [run] = await f.db
+      .insert(schema.agentRuns)
+      .values({
+        orgId: f.org.id,
+        agentId: lodi.id,
+        channelId: f.general.id,
+        threadRootId: msg.id,
+        triggerMessageId: msg.id,
+        trigger: "mention",
+        hop: 1,
+        status: "done",
+      })
+      .returning();
+    if (!run) throw new Error("no run");
+    learnOutput = lessons();
+    // It always holds "Lembrar"; a deny of `remember` is the one way to take it, and the jobs follow it.
+    await grant(lodi.id, "deny:remember");
+    const out = await learnRun(f.context, { orgId: f.org.id, runId: run.id });
+    expect(out.skipped).toBe("no_memory_write");
+    expect(await items()).toEqual([]);
+  });
+});
+
 describe("context.reflect", () => {
   /** A thread in `general`: a person asks @dev, @dev answers, and @qa when `qa` is given. */
   async function thread(qa?: { id: string }) {
@@ -354,5 +394,17 @@ describe("context.reflect", () => {
     expect(
       await f.db.select().from(schema.contextProposals).where(eq(schema.contextProposals.agentId, f.agent.id)),
     ).toEqual([]);
+  });
+
+  test("reflect skips a thread whose author without memory:write was archived since", async () => {
+    f = await setup();
+    await revoke(f.agent.id, "memory:write");
+    const root = await thread();
+    await f.db.update(schema.agents).set({ archivedAt: new Date() }).where(eq(schema.agents.id, f.agent.id));
+    expect((await reflectThread(f.context, { orgId: f.org.id, threadRootId: root.id })).skipped).toBe(
+      "no_memory_write",
+    );
+    expect(reflectCalls()).toBe(0);
+    expect(await items()).toEqual([]);
   });
 });
