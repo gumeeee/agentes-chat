@@ -28,6 +28,7 @@ import { lineLocale, personBehindCall, typedPersonBehindCall } from "../requeste
 import { isRightHand } from "../right-hand";
 import { lodiPrefsOf } from "../right-hand-prefs";
 import { addRunStep } from "../runs";
+import { writesMemory } from "../tools/scopes";
 import type { ToolContext } from "../tools/types";
 import { agentBudgetState } from "../usage";
 import { isPersonalWorkspace } from "../workspace-mode";
@@ -445,7 +446,8 @@ export interface LearnResult {
     | "model_failed"
     | "right_hand"
     | "learning_off"
-    | "confidential";
+    | "confidential"
+    | "no_memory_write";
   saved: { id: string; action: string; trust: string; scopeType: string }[];
   rejected: { content: string; reason: "no_sources" | "secret" | "refused" }[];
   skills: { slug: string; action: string }[];
@@ -513,6 +515,9 @@ export async function learnRun(
     if (!person) return { ...out, skipped: "right_hand" };
     if (!(await rightHandLearnsFrom(db, run.orgId, person))) return { ...out, skipped: "learning_off" };
   }
+  // "Lembrar" off: nothing is kept from its runs, not its own memory, a person's, the workspace's nor a skill fix,
+  // a correction included, and the day isn't counted (ADR 0120, addendum of 2026-12-07).
+  if (!(await writesMemory(db, run.orgId, agent.id))) return { ...out, skipped: "no_memory_write" };
   if (agent.monthlyBudgetNanoUsd !== null) {
     const spent = await agentBudgetState(db, run.orgId, agent.id);
     if (spent.spentNanoUsd + spent.reservedNanoUsd >= agent.monthlyBudgetNanoUsd) return { ...out, skipped: "budget" };

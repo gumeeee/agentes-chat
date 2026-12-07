@@ -1,12 +1,25 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { and, eq, schema } from "@agenteschat/db";
-import { grantedScopeKeys, writesMemory } from "../src";
-import { type Fixture, setup } from "./fixtures";
+import { systemText } from "@agenteschat/providers";
+import { grantedScopeKeys, insertMessage, learnRun, type ToolContext, writesMemory } from "../src";
+import { setup as baseSetup, type Fixture } from "./fixtures";
 
 // ADR 0120: the learning jobs keep memory only for an agent that may use `remember` (its "Lembrar" access).
 
 let f: Fixture;
 afterEach(() => f?.close());
+
+const isLearn = (system: string) => system.includes("You keep the memory of an AI agent");
+let learnOutput: { items: unknown[]; skill_fixes: unknown[] } = { items: [], skill_fixes: [] };
+
+const setup = () => {
+  learnOutput = { items: [], skill_fixes: [] };
+  return baseSetup({
+    contextTools: true,
+    skillTools: true,
+    reply: (req) => (isLearn(systemText(req.system)) ? { chunks: [JSON.stringify(learnOutput)] } : { chunks: ["ok"] }),
+  });
+};
 
 const grant = (agentId: string, scope: string) =>
   f.db.insert(schema.agentScopes).values({ orgId: f.org.id, agentId, scope });
@@ -14,6 +27,51 @@ const revoke = (agentId: string, scope: string) =>
   f.db
     .delete(schema.agentScopes)
     .where(and(eq(schema.agentScopes.agentId, agentId), eq(schema.agentScopes.scope, scope)));
+
+const items = () => f.db.select().from(schema.contextItems).where(eq(schema.contextItems.orgId, f.org.id));
+const learnCalls = () => f.provider.calls.filter((c) => isLearn(systemText(c.request.system))).length;
+
+/** A finished run of the agent in `general`, answering a person. */
+async function personRun(body: string) {
+  const msg = await insertMessage(f.db, {
+    orgId: f.org.id,
+    channelId: f.general.id,
+    author: { type: "person", userId: f.owner.id },
+    body,
+  });
+  const [run] = await f.db
+    .insert(schema.agentRuns)
+    .values({
+      orgId: f.org.id,
+      agentId: f.agent.id,
+      channelId: f.general.id,
+      threadRootId: msg.id,
+      triggerMessageId: msg.id,
+      trigger: "mention",
+      hop: 1,
+      status: "done",
+    })
+    .returning();
+  if (!run) throw new Error("no run");
+  return run;
+}
+
+/** What a turn usually teaches: the agent's own note, a person's preference, a workspace fact. */
+const lessons = () => ({
+  items: [
+    ["team", "The launch is on Friday."],
+    ["workspace", "Marketing owns the launch post."],
+    ["person", "Ana tells the team about date changes."],
+  ].map(([scope, content]) => ({
+    kind: "fact",
+    scope,
+    about_person: scope === "person" ? "owner" : "",
+    title: content,
+    content,
+    refs: ["m1"],
+  })),
+  skill_fixes: [],
+});
 
 describe("writesMemory", () => {
   test("writesMemory follows the tools' access, read fresh", async () => {
@@ -30,5 +88,92 @@ describe("writesMemory", () => {
     expect(await may()).toBe(true);
     await grant(f.agent.id, "deny:remember");
     expect(await may()).toBe(false);
+  });
+});
+
+describe("context.learn", () => {
+  test("learn with memory:write saves what the run taught", async () => {
+    f = await setup();
+    const run = await personRun("@dev the launch moved to Friday, Marketing posts it");
+    learnOutput = lessons();
+    const out = await learnRun(f.context, { orgId: f.org.id, runId: run.id });
+    expect(out.skipped).toBeUndefined();
+    expect(out.saved.length).toBeGreaterThan(0);
+    expect((await items()).length).toBe(out.saved.length);
+    expect(learnCalls()).toBe(1);
+  });
+
+  test("learn without memory:write: no model call, nothing kept in any scope, no daily count", async () => {
+    f = await setup();
+    await revoke(f.agent.id, "memory:write");
+    const run = await personRun("@dev the launch moved to Friday, Marketing posts it");
+    learnOutput = lessons();
+    const out = await learnRun(f.context, { orgId: f.org.id, runId: run.id });
+    expect(out).toEqual({ saved: [], rejected: [], skills: [], skipped: "no_memory_write" });
+    expect(await items()).toEqual([]);
+    expect(await f.db.select().from(schema.agentLearningDays)).toEqual([]);
+    expect(learnCalls()).toBe(0);
+  });
+
+  test("learn without memory:write skips a correction too", async () => {
+    f = await setup();
+    await revoke(f.agent.id, "memory:write");
+    const run = await personRun("@dev no, the launch is on Friday, not Thursday");
+    learnOutput = lessons();
+    const out = await learnRun(f.context, { orgId: f.org.id, runId: run.id, signal: "correction" });
+    expect(out.skipped).toBe("no_memory_write");
+    expect(await items()).toEqual([]);
+    expect(learnCalls()).toBe(0);
+  });
+
+  test("learn leaves a skill the run loaded unchanged without memory:write, and fixes it with", async () => {
+    const skillRun = async () => {
+      const [mine] = await f.db
+        .insert(schema.skills)
+        .values({
+          orgId: f.org.id,
+          slug: "northwind-api",
+          name: "northwind-api",
+          description: "Northwind",
+          body: "# northwind-api",
+          source: "manual",
+          origin: "agent",
+          ownerAgentId: f.agent.id,
+        })
+        .returning();
+      if (!mine) throw new Error("no skill");
+      await f.db.insert(schema.agentSkills).values({ orgId: f.org.id, agentId: f.agent.id, skillId: mine.id });
+      const run = await personRun("@dev list the Northwind models");
+      const ctx: ToolContext = {
+        db: f.db,
+        orgId: f.org.id,
+        agentId: f.agent.id,
+        runId: run.id,
+        channelId: run.channelId,
+        threadRootId: run.triggerMessageId,
+        triggerMessageId: run.triggerMessageId,
+      };
+      const loaded = await f.tools?.invoke(ctx, {
+        toolUseId: `tu_${crypto.randomUUID()}`,
+        name: "load_skill",
+        input: { name: "northwind-api" },
+      });
+      expect(loaded?.type).toBe("result");
+      learnOutput = { items: [], skill_fixes: [{ slug: "northwind-api", body: "# northwind-api\n2. Also list v2." }] };
+      const out = await learnRun(f.context, { orgId: f.org.id, runId: run.id });
+      const [skill] = await f.db.select().from(schema.skills).where(eq(schema.skills.id, mine.id));
+      return { out, body: skill?.body };
+    };
+
+    f = await setup();
+    const kept = await skillRun();
+    expect(kept.out.skills.length).toBe(1);
+    expect(kept.body).toBe("# northwind-api\n2. Also list v2.");
+    await f.close();
+
+    f = await setup();
+    await revoke(f.agent.id, "memory:write");
+    const none = await skillRun();
+    expect([none.out.skipped, none.out.skills, none.body]).toEqual(["no_memory_write", [], "# northwind-api"]);
   });
 });
