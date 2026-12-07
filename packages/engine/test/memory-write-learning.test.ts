@@ -3,6 +3,7 @@ import { and, eq, schema } from "@agenteschat/db";
 import { type ModelRequest, systemText, textOf } from "@agenteschat/providers";
 import {
   createAgent,
+  enableCaches,
   grantedScopeKeys,
   insertMessage,
   learnRun,
@@ -16,7 +17,10 @@ import { setup as baseSetup, type Fixture } from "./fixtures";
 // ADR 0120: the learning jobs keep memory only for an agent that may use `remember` (its "Lembrar" access).
 
 let f: Fixture;
-afterEach(() => f?.close());
+afterEach(() => {
+  enableCaches(false);
+  return f?.close();
+});
 
 const isLearn = (system: string) => system.includes("You keep the memory of an AI agent");
 let learnOutput: { items: unknown[]; skill_fixes: unknown[] } = { items: [], skill_fixes: [] };
@@ -130,10 +134,14 @@ describe("writesMemory", () => {
     const may = () => writesMemory(f.db, f.org.id, f.agent.id);
     // A new agent gets "Lembrar" by default.
     expect(await may()).toBe(true);
-    // Warm the cache the tools read, then take the access away: the jobs see it at once.
+    // Warm the cache the tools read (the server's, on here), then take the access away without telling it: the jobs
+    // see it at once.
+    enableCaches(true);
     expect((await grantedScopeKeys(f.db, f.org.id, f.agent.id)).has("builtin|memory:write")).toBe(true);
     await revoke(f.agent.id, "memory:write");
+    expect((await grantedScopeKeys(f.db, f.org.id, f.agent.id)).has("builtin|memory:write")).toBe(true);
     expect(await may()).toBe(false);
+    enableCaches(false);
     // "All tools" includes it; a deny of `remember` wins over everything.
     await grant(f.agent.id, "*");
     expect(await may()).toBe(true);
