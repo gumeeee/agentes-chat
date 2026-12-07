@@ -2,6 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { and, eq, schema } from "@agenteschat/db";
 import { type ModelRequest, systemText, textOf } from "@agenteschat/providers";
 import {
+  addRunStep,
+  afterTurnDone,
+  consolidateOrg,
   createAgent,
   decideApproval,
   enableCaches,
@@ -11,6 +14,7 @@ import {
   learnRun,
   postPersonMessage,
   RIGHT_HAND,
+  recordContextUse,
   reflectThread,
   type ToolContext,
   writesMemory,
@@ -29,6 +33,8 @@ const isLearn = (system: string) => system.includes("You keep the memory of an A
 let learnOutput: { items: unknown[]; skill_fixes: unknown[] } = { items: [], skill_fixes: [] };
 
 const isReflect = (req: ModelRequest) => systemText(req.system).includes("shared memory");
+const isPromotion = (system: string) => system.includes("saved how-to notes into one reusable skill");
+const skillOutput = { name: "northwind-api", description: "Calls the Northwind API.", body: "1. GET the models." };
 /** The ref (m1, m2…) of the reflect prompt's line containing `text`. */
 const refOf = (req: ModelRequest, text: string) =>
   textOf(req.messages[0]?.content ?? "")
@@ -75,7 +81,9 @@ const setup = () => {
         ? { chunks: [JSON.stringify(learnOutput)] }
         : isReflect(req)
           ? { chunks: [JSON.stringify(reflectOutput(req))] }
-          : { chunks: ["ok"] },
+          : isPromotion(systemText(req.system))
+            ? { chunks: [JSON.stringify(skillOutput)] }
+            : { chunks: ["ok"] },
   });
 };
 
@@ -463,5 +471,70 @@ describe("a refused approval", () => {
     expect(await items()).toEqual([]);
     expect(await proposals()).toEqual([]);
     expect(await outcomes()).toMatchObject([{ kind: "approval_refused", agentId: f.agent.id }]);
+  });
+});
+
+describe("the weekly pass", () => {
+  /** The agent's tool, as its run calls it. */
+  async function invoke(
+    run: { id: string; channelId: string; triggerMessageId: string },
+    name: string,
+    input: Record<string, unknown>,
+  ) {
+    const ctx: ToolContext = {
+      db: f.db,
+      orgId: f.org.id,
+      agentId: f.agent.id,
+      runId: run.id,
+      channelId: run.channelId,
+      threadRootId: run.triggerMessageId,
+      triggerMessageId: run.triggerMessageId,
+    };
+    const r = await f.tools?.invoke(ctx, { toolUseId: `tu_${crypto.randomUUID()}`, name, input });
+    if (r?.type !== "result") throw new Error(`expected a result, got ${r?.type}`);
+    return r.output;
+  }
+  /** A how-to the agent saved and reused in three finished turns: what the weekly pass turns into a skill. */
+  async function reusedHowTo() {
+    const run = await personRun("@dev list the northwind models");
+    await invoke(run, "save_how_to", {
+      title: "List the Northwind models",
+      key: "List the Northwind models",
+      how: "GET https://api.northwind.example/v1/models with the key",
+    });
+    const [note] = await items();
+    if (!note) throw new Error("no note");
+    for (let i = 0; i < 3; i++) {
+      const used = await personRun("@dev the northwind models again");
+      await addRunStep(f.db, used, "context", { memoryItems: [note.id] });
+      await recordContextUse(f.db, f.org.id, used.id, [note.id]);
+      await afterTurnDone(f.context, used, { judged: true, signal: "none" });
+    }
+    return note.id;
+  }
+  const skillsOf = () => f.db.select().from(schema.skills).where(eq(schema.skills.orgId, f.org.id));
+
+  test("promote with memory:write: the reused how-to becomes the agent's skill", async () => {
+    f = await setup();
+    await reusedHowTo();
+    await consolidateOrg(f.context, f.org.id);
+    expect((await skillsOf()).map((s) => [s.slug, s.ownerAgentId])).toEqual([["northwind-api", f.agent.id]]);
+  });
+
+  test("promote without memory:write: no skill, nothing attached, the how-to as it was", async () => {
+    f = await setup();
+    const id = await reusedHowTo();
+    const [before] = await items();
+    await revoke(f.agent.id, "memory:write");
+    await consolidateOrg(f.context, f.org.id);
+    expect(await skillsOf()).toEqual([]);
+    expect(await f.db.select().from(schema.agentSkills).where(eq(schema.agentSkills.agentId, f.agent.id))).toEqual([]);
+    const [after] = await items();
+    expect([after?.id, after?.status, after?.disputed, after?.supersededBy]).toEqual([
+      id,
+      "active",
+      before?.disputed,
+      null,
+    ]);
   });
 });

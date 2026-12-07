@@ -30,6 +30,7 @@ import {
   writeSkillBody,
   writeSkillChange,
 } from "../skills";
+import { writesMemory } from "../tools/scopes";
 import type { ToolContext } from "../tools/types";
 import {
   type ContextItem,
@@ -505,6 +506,10 @@ export async function promoteHowTos(deps: ContextDeps, orgId: string, skillAfter
         .where(and(eq(schema.agents.orgId, orgId), eq(schema.agents.learnsSkills, false)))
     ).map((a) => a.id),
   );
+  // Nor does one that may not use `remember` ("Lembrar" off): the weekly pass turns nothing of it into a skill (ADR 0120,
+  // addendum of 2026-12-07).
+  for (const id of new Set(notes.flatMap((n) => (n.agentId ? [n.agentId] : []))))
+    if (!(await writesMemory(db, orgId, id))) still.add(id);
   if (still.size > 0) notes.splice(0, notes.length, ...notes.filter((n) => !n.agentId || !still.has(n.agentId)));
   if (notes.length === 0) return 0;
   const ids = sql.join(
