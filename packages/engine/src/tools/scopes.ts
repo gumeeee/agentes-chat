@@ -346,6 +346,14 @@ export async function freshGrantedKeys(db: Executor, orgId: string, agentId: str
   return loadScopeKeys(db, orgId, agentId);
 }
 
+/**
+ * Whether the agent keeps memory: it may use `remember` ("Lembrar", `memory:write`), by the tools' own rule and its
+ * grants as they are now. The learning jobs keep nothing for an agent that may not (ADR 0120, addendum of 2026-12-07).
+ */
+export async function writesMemory(db: Executor, orgId: string, agentId: string) {
+  return isAllowed(toolAccess(await freshGrantedKeys(db, orgId, agentId), { name: "remember", scope: "memory:write" }));
+}
+
 async function loadScopeKeys(db: Executor, orgId: string, agentId: string): Promise<Set<string>> {
   const [rows, [agent]] = await Promise.all([
     db
