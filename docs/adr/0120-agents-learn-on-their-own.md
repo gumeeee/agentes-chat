@@ -169,3 +169,13 @@ The mark under a person's message is gone on web and phone. The agent's reply an
 - **The same checks as every skill write:** kebab-case name and description limits (`validateSkill`), no credentials (`looksLikeSecret`), no permission or approval rules (the permission judge), a name nobody holds here (a removed skill keeps its name), and at most 2 a run and 6 a day per agent (`SKILL_CREATE_LIMITS`).
 - **Prompt:** the install line names it too ("Asked to make one: `create_skill`. Never a repository or your CLI's own skills folder"), one line for both since every DM's prompt carries it (the size ceiling in `turns-eval.test.ts`).
 - Code: `context/learned-skills.ts` (`createSkillAsAgent`), `skill-tools.ts` (`create_skill`), `capabilities.ts`, `tools/run-policy.ts` (area `skills`), `tools/directory.ts` (`RARE_TOOLS`).
+
+## Addendum (2026-12-07): learning follows "Lembrar"
+
+"Lembrar" (`memory:write`) only gated the tools an agent calls (`remember` and its siblings). The two jobs kept writing around it: an agent set to "Ler" on Context and memory, which never called `remember`, still gained lessons about itself, its channel's items and entity profiles from its conversations, and those came back into its runs.
+
+- **One rule:** `writesMemory` (`tools/scopes.ts`) asks whether the agent may use `remember`, by the tools' own `toolAccess` on grants read fresh (no scope cache), so "all tools", `tool:remember` and `deny:remember` count as they do for the tool, and a change counts at once.
+- **`learnRun`:** an agent that may not learns nothing (`skipped: "no_memory_write"`): no model call, no item of any scope (its own, a person's, the workspace's), no skill fix, a correction included, and the day isn't counted. The right hand always holds the scope; its own rules stay as they were.
+- **`reflectThread`:** a thread one such agent wrote in is skipped whole (`skipped: "no_memory_write"`, like the right hand's), before the model, for every agent in it, and isn't marked reflected, so a later message of that agent keeps it out too. A thread it didn't write in but names it drops only the lesson about it (`rejected`, `no_memory_write`), never a proposal of it.
+- What was kept before stays; archiving it is a person's choice. The Memory tab says, on "Ler" or "No access", that the agent doesn't learn on its own (`learnsOnItsOwn`, client `access-levels.ts`).
+- Cost: a thread an agent without the scope shares with others loses reflection for all of them.
