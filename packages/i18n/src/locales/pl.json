@@ -6962,7 +6962,7 @@
       "lessons": "Lekcje",
       "fromTeam": "od zespołu",
       "fromTeamRightHand": "od ciebie",
-      "noLearning": "Gdy Kontekst i pamięć ma Odczyt lub Brak dostępu, ten agent nie uczy się sam: nic z jego rozmów nie trafia do pamięci.",
+      "noLearning": "Gdy Kontekst i pamięć ma Odczyt lub Brak dostępu, ten agent nie uczy się sam. Podsumowania kanału i poprawki wprowadzone przez osobę nadal są zapisywane.",
       "improvements": "Ulepszenia",
       "improvementsApplied": "zastosowane",
       "full": "Otwórz całą pamięć",

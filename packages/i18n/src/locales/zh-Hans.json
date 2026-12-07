@@ -6226,7 +6226,7 @@
       "lessons": "经验",
       "fromTeam": "从团队中学到",
       "fromTeamRightHand": "从你这里学到",
-      "noLearning": "上下文和记忆设为“读取”或“无权限”时，此智能体不会自行学习：对话中的内容不会变成记忆。",
+      "noLearning": "上下文和记忆设为“读取”或“无权限”时，此智能体不会自行学习。频道摘要和人工所做的更正仍会保存。",
       "improvements": "改进",
       "improvementsApplied": "已应用",
       "full": "打开完整记忆",

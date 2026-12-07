@@ -6432,7 +6432,7 @@
       "lessons": "Dersler",
       "fromTeam": "ekipten öğrenildi",
       "fromTeamRightHand": "senden öğrenildi",
-      "noLearning": "Bağlam ve bellek Okuma veya Erişim yok olduğunda bu ajan kendi kendine öğrenmez: konuşmalarından hiçbir şey belleğe dönüşmez.",
+      "noLearning": "Bağlam ve bellek Okuma veya Erişim yok olduğunda bu ajan kendi kendine öğrenmez. Kanal özetleri ve bir kişinin yaptığı düzeltmeler yine de saklanır.",
       "improvements": "İyileştirmeler",
       "improvementsApplied": "uygulandı",
       "full": "Belleğin tamamını aç",

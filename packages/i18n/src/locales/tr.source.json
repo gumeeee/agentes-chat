@@ -15894,7 +15894,7 @@
     "value": "learned from you"
   },
   "agentPage.memory.noLearning": {
-    "value": "With Context and memory on Read or No access, this agent doesn't learn on its own: nothing from its conversations becomes memory."
+    "value": "With Context and memory on Read or No access, this agent doesn't learn on its own. Channel summaries and corrections made by a person are still kept."
   },
   "agentPage.memory.improvements": {
     "value": "Improvements"

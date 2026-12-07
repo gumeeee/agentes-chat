@@ -6489,7 +6489,7 @@
       "lessons": "Lessen",
       "fromTeam": "geleerd van het team",
       "fromTeamRightHand": "geleerd van jou",
-      "noLearning": "Met Context en geheugen op Lezen of Geen toegang leert deze agent niet uit zichzelf: niets uit zijn gesprekken wordt geheugen.",
+      "noLearning": "Met Context en geheugen op Lezen of Geen toegang leert deze agent niet uit zichzelf. Kanaalsamenvattingen en correcties door een persoon worden nog steeds bewaard.",
       "improvements": "Verbeteringen",
       "improvementsApplied": "toegepast",
       "full": "Volledig geheugen openen",

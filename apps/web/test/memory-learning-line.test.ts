@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AccessState, AccessTool } from "@agenteschat/client";
 import { type AccessResource, learnsOnItsOwn } from "@agenteschat/client/lib/access-levels";
 import type { TFunction } from "i18next";
@@ -58,5 +60,21 @@ describe("learnsOnItsOwn", () => {
     }
     const pt = createI18n("pt-BR");
     expect((pt.t.bind(pt) as TFunction)("agentPage.memory.noLearning")).toContain("Ler");
+  });
+  test("learnsOnItsOwn's line says what is still kept, and every language is translated from that English", () => {
+    const pt = createI18n("pt-BR");
+    expect((pt.t.bind(pt) as TFunction)("agentPage.memory.noLearning")).toBe(
+      "Com Contexto e memória em Ler ou Sem acesso, este agente não aprende sozinho. Resumos do canal e correções feitas por uma pessoa ainda ficam guardados.",
+    );
+    const en = createI18n("en");
+    const english = (en.t.bind(en) as TFunction)("agentPage.memory.noLearning");
+    expect(english).not.toContain("nothing from its conversations");
+    const dir = join(import.meta.dir, "../../../packages/i18n/src/locales");
+    const sources = readdirSync(dir).filter((f) => f.endsWith(".source.json"));
+    expect(sources.length).toBe(12);
+    for (const file of sources) {
+      const source = JSON.parse(readFileSync(join(dir, file), "utf8")) as Record<string, { value: string }>;
+      expect([file, source["agentPage.memory.noLearning"]?.value]).toEqual([file, english]);
+    }
   });
 });
