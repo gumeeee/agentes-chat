@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { and, eq, schema } from "@agenteschat/db";
-import { systemText } from "@agenteschat/providers";
-import { grantedScopeKeys, insertMessage, learnRun, type ToolContext, writesMemory } from "../src";
+import { type ModelRequest, systemText, textOf } from "@agenteschat/providers";
+import {
+  createAgent,
+  grantedScopeKeys,
+  insertMessage,
+  learnRun,
+  postPersonMessage,
+  reflectThread,
+  type ToolContext,
+  writesMemory,
+} from "../src";
 import { setup as baseSetup, type Fixture } from "./fixtures";
 
 // ADR 0120: the learning jobs keep memory only for an agent that may use `remember` (its "Lembrar" access).
@@ -12,12 +21,54 @@ afterEach(() => f?.close());
 const isLearn = (system: string) => system.includes("You keep the memory of an AI agent");
 let learnOutput: { items: unknown[]; skill_fixes: unknown[] } = { items: [], skill_fixes: [] };
 
+const isReflect = (req: ModelRequest) => systemText(req.system).includes("shared memory");
+/** The ref (m1, m2…) of the reflect prompt's line containing `text`. */
+const refOf = (req: ModelRequest, text: string) =>
+  textOf(req.messages[0]?.content ?? "")
+    .split("\n")
+    .find((l) => l.includes(text))
+    ?.split(" ")[0] ?? "m0";
+/** What a thread usually teaches: a lesson about each agent named, a team fact, an entity. */
+let lessonsAbout = ["dev"];
+const reflectOutput = (req: ModelRequest) => ({
+  summary: "Ana asked for the release notes.",
+  items: [
+    ...lessonsAbout.map((handle) => ({
+      kind: "lesson",
+      subject: `${handle} notes`,
+      content: `@${handle} writes the release notes in Portuguese.`,
+      confidence: 0.9,
+      sources: [refOf(req, "release notes")],
+      about_agent: handle,
+      scope: "agent",
+    })),
+    {
+      kind: "fact",
+      subject: "release day",
+      content: "Releases go out on Fridays.",
+      confidence: 0.9,
+      sources: [refOf(req, "release notes")],
+      about_agent: "",
+      scope: "team",
+    },
+  ],
+  entities: [{ name: "release notes", type: "document", note: "Written in Portuguese.", sources: [] }],
+});
+const reflectCalls = () => f.provider.calls.filter((c) => isReflect(c.request)).length;
+const reflections = () => f.db.select().from(schema.threadReflections);
+
 const setup = () => {
+  lessonsAbout = ["dev"];
   learnOutput = { items: [], skill_fixes: [] };
   return baseSetup({
     contextTools: true,
     skillTools: true,
-    reply: (req) => (isLearn(systemText(req.system)) ? { chunks: [JSON.stringify(learnOutput)] } : { chunks: ["ok"] }),
+    reply: (req) =>
+      isLearn(systemText(req.system))
+        ? { chunks: [JSON.stringify(learnOutput)] }
+        : isReflect(req)
+          ? { chunks: [JSON.stringify(reflectOutput(req))] }
+          : { chunks: ["ok"] },
   });
 };
 
@@ -175,5 +226,97 @@ describe("context.learn", () => {
     await revoke(f.agent.id, "memory:write");
     const none = await skillRun();
     expect([none.out.skipped, none.out.skills, none.body]).toEqual(["no_memory_write", [], "# northwind-api"]);
+  });
+});
+
+describe("context.reflect", () => {
+  /** A thread in `general`: a person asks @dev, @dev answers, and @qa when `qa` is given. */
+  async function thread(qa?: { id: string }) {
+    const root = await postPersonMessage({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, f.general.id, {
+      body: "@dev please write the release notes in Portuguese",
+    });
+    await agentSays(f.agent.id, "Done, the release notes are up.", root.id);
+    if (qa) await agentSays(qa.id, "I checked the release notes.", root.id);
+    return root;
+  }
+  const agentSays = (agentId: string, body: string, threadId: string) =>
+    f.db.transaction((tx) =>
+      insertMessage(tx, {
+        orgId: f.org.id,
+        channelId: f.general.id,
+        threadId,
+        author: { type: "agent", agentId, runId: crypto.randomUUID(), hop: 1 },
+        body,
+      }),
+    );
+  const qaAgent = async () => {
+    const qa = await createAgent(
+      f.db,
+      f.owner.id,
+      f.org.id,
+      { name: "QA", handle: "qa" },
+      { model: "claude-sonnet-5-5" },
+    );
+    await f.db.insert(schema.channelMembers).values({ orgId: f.org.id, channelId: f.general.id, agentId: qa.id });
+    return qa;
+  };
+
+  test("reflect with memory:write writes the lesson, the team item and the entity", async () => {
+    f = await setup();
+    const root = await thread();
+    const r = await reflectThread(f.context, { orgId: f.org.id, threadRootId: root.id });
+    expect(r.skipped).toBeUndefined();
+    const kept = await items();
+    expect(kept.some((i) => i.kind === "lesson" && i.scopeType === "agent" && i.agentId === f.agent.id)).toBe(true);
+    expect(kept.some((i) => i.content === "Releases go out on Fridays." && i.scopeType === "channel")).toBe(true);
+    expect(kept.some((i) => i.kind === "entity_profile")).toBe(true);
+    expect((await reflections()).map((x) => x.runs)).toEqual([1]);
+  });
+
+  test("reflect skips a thread an agent without memory:write wrote in, whoever else did", async () => {
+    f = await setup();
+    const qa = await qaAgent();
+    await revoke(f.agent.id, "memory:write");
+    const root = await thread(qa);
+    // What was kept before stays as it was.
+    await f.db.insert(schema.contextItems).values({
+      orgId: f.org.id,
+      kind: "fact",
+      scopeType: "channel",
+      scopeId: f.general.id,
+      channelIds: [f.general.id],
+      title: "Old",
+      content: "An older fact.",
+      createdByKind: "job",
+    });
+    const before = await items();
+    const r = await reflectThread(f.context, { orgId: f.org.id, threadRootId: root.id });
+    expect([r.skipped, r.results, r.proposals]).toEqual(["no_memory_write", [], []]);
+    expect(reflectCalls()).toBe(0);
+    expect(await items()).toEqual(before);
+    expect(await reflections()).toEqual([]);
+  });
+
+  test("a thread reflected before and written in later by an agent without memory:write skips", async () => {
+    f = await setup();
+    const qa = await qaAgent();
+    const root = await postPersonMessage({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, f.general.id, {
+      body: "@qa please check the release notes",
+    });
+    await agentSays(qa.id, "I checked the release notes.", root.id);
+    lessonsAbout = ["qa"];
+    expect((await reflectThread(f.context, { orgId: f.org.id, threadRootId: root.id })).skipped).toBeUndefined();
+    const [state] = await reflections();
+    const before = await items();
+    const calls = reflectCalls();
+
+    await revoke(f.agent.id, "memory:write");
+    await agentSays(f.agent.id, "I fixed a typo in the release notes.", root.id);
+    expect((await reflectThread(f.context, { orgId: f.org.id, threadRootId: root.id })).skipped).toBe(
+      "no_memory_write",
+    );
+    expect(reflectCalls()).toBe(calls);
+    expect(await items()).toEqual(before);
+    expect(await reflections()).toEqual([state]);
   });
 });

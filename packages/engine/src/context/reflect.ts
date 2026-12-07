@@ -3,6 +3,7 @@ import { currentHandles } from "../agents";
 import { cutText, cutTextEnd } from "../format";
 import { announceMessageMemories } from "../message-memories";
 import { isRightHand } from "../right-hand";
+import { writesMemory } from "../tools/scopes";
 import { neutralizeUntrusted } from "../untrusted";
 import { isPersonalWorkspace } from "../workspace-mode";
 import {
@@ -129,7 +130,7 @@ export function parseReflectOutput(text: string): ReflectOutput {
 }
 
 export interface ReflectResult {
-  skipped?: "missing" | "cap_reached" | "nothing_new" | "right_hand";
+  skipped?: "missing" | "cap_reached" | "nothing_new" | "right_hand" | "no_memory_write";
   results: ConsolidateResult[];
   rejected: { content: string; reason: "secret" | "permissions" | "no_sources" }[];
   proposals: string[];
@@ -190,6 +191,10 @@ export async function reflectThread(
   // What people tell the right hand stays with them (ADR 0137): reflection, which writes for the team, never reads
   // its conversations. What it keeps is what it saves itself, for that person alone (`rightHandKeeps`).
   if (orgAgents.some((a) => isRightHand(a) && agentIds.includes(a.id))) return { ...out, skipped: "right_hand" };
+  // An agent with "Lembrar" off wrote here: nothing is kept from the thread, for anyone, and it isn't marked as read, so
+  // a later message of that agent keeps it out too (ADR 0120, addendum of 2026-12-07).
+  for (const id of agentIds)
+    if (!(await writesMemory(db, input.orgId, id))) return { ...out, skipped: "no_memory_write" };
   const agentByHandle = new Map(orgAgents.map((a) => [a.handle, a.id]));
   const handleOf = new Map(orgAgents.map((a) => [a.id, a.handle]));
 
