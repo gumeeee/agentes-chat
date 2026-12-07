@@ -411,8 +411,8 @@ describe("context.reflect", () => {
 });
 
 describe("a refused approval", () => {
-  /** The agent asks to merge a PR in `general`; the owner refuses it, with a reason. */
-  async function refuse() {
+  /** The agent asks to merge a PR in `general`; the owner refuses it, with `reason` (none when empty). */
+  async function refuse(reason = "wait for the release review first") {
     const [approval] = await f.db
       .insert(schema.approvals)
       .values({
@@ -431,7 +431,7 @@ describe("a refused approval", () => {
       .returning();
     await decideApproval({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, approval?.id ?? "", {
       decision: "refuse",
-      reason: "wait for the release review first",
+      ...(reason ? { reason } : {}),
     });
   }
   const proposals = () => f.db.select().from(schema.contextProposals);
@@ -451,6 +451,15 @@ describe("a refused approval", () => {
     f = await setup();
     await revoke(f.agent.id, "memory:write");
     await refuse();
+    expect(await items()).toEqual([]);
+    expect(await proposals()).toEqual([]);
+    expect(await outcomes()).toMatchObject([{ kind: "approval_refused", agentId: f.agent.id }]);
+  });
+
+  test("refused approval without a reason, without memory:write: no memory and no proposal either", async () => {
+    f = await setup();
+    await revoke(f.agent.id, "memory:write");
+    await refuse("");
     expect(await items()).toEqual([]);
     expect(await proposals()).toEqual([]);
     expect(await outcomes()).toMatchObject([{ kind: "approval_refused", agentId: f.agent.id }]);
