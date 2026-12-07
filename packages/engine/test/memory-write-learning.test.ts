@@ -306,7 +306,8 @@ describe("context.reflect", () => {
     await agentSays(qa.id, "I checked the release notes.", root.id);
     lessonsAbout = ["qa"];
     expect((await reflectThread(f.context, { orgId: f.org.id, threadRootId: root.id })).skipped).toBeUndefined();
-    const [state] = await reflections();
+    const reflected = await reflections();
+    expect(reflected.map((x) => x.runs)).toEqual([1]);
     const before = await items();
     const calls = reflectCalls();
 
@@ -317,7 +318,7 @@ describe("context.reflect", () => {
     );
     expect(reflectCalls()).toBe(calls);
     expect(await items()).toEqual(before);
-    expect(await reflections()).toEqual([state]);
+    expect(await reflections()).toEqual(reflected);
   });
 
   test("a lesson about an agent without memory:write is dropped; the rest of the thread is kept", async () => {
