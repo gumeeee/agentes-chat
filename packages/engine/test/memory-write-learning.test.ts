@@ -16,6 +16,7 @@ import {
   RIGHT_HAND,
   recordContextUse,
   reflectThread,
+  shareAcrossAgents,
   type ToolContext,
   writesMemory,
 } from "../src";
@@ -535,6 +536,68 @@ describe("the weekly pass", () => {
       "active",
       before?.disputed,
       null,
+    ]);
+  });
+
+  /** Another agent of the team, with "Lembrar" like a new one. */
+  const teammate = async (handle: string) => {
+    const a = await createAgent(
+      f.db,
+      f.owner.id,
+      f.org.id,
+      { name: handle, handle, role: handle, instructions: "", credentialId: f.credential.id },
+      { model: "claude-sonnet-5-5" },
+    );
+    if (!a) throw new Error("no agent");
+    return a.id;
+  };
+  /** The same lesson, learned by `agentId` in `general`. */
+  const lesson = (agentId: string) =>
+    f.db.insert(schema.contextItems).values({
+      orgId: f.org.id,
+      kind: "lesson",
+      scopeType: "agent",
+      scopeId: agentId,
+      agentId,
+      subjectKey: "creation ml panel",
+      content: "Creation happens by a person in the ML panel.",
+      channelIds: [f.general.id],
+      createdByKind: "agent",
+    });
+
+  test("share without memory:write: two agents, one without it, make no team item and keep their lessons", async () => {
+    f = await setup();
+    const ops = await teammate("ops");
+    await lesson(f.agent.id);
+    await lesson(ops);
+    await revoke(f.agent.id, "memory:write");
+    expect(await shareAcrossAgents(f.context, f.org.id)).toBe(0);
+    const rows = await items();
+    expect(rows.map((r) => [r.agentId, r.scopeType, r.status, r.supersededBy]).sort()).toEqual(
+      [
+        [f.agent.id, "agent", "active", null],
+        [ops, "agent", "active", null],
+      ].sort(),
+    );
+  });
+
+  test("share with memory:write: the two that have it make the team item, the one without keeps its lesson", async () => {
+    f = await setup();
+    const [ops, qa] = [await teammate("ops"), await teammate("qa")];
+    for (const id of [f.agent.id, ops, qa]) await lesson(id);
+    await revoke(f.agent.id, "memory:write");
+    expect(await shareAcrossAgents(f.context, f.org.id)).toBe(1);
+    const rows = await items();
+    const team = rows.find((r) => r.scopeType === "org");
+    expect([team?.agentId, team?.status]).toEqual([null, "active"]);
+    expect(
+      rows
+        .filter((r) => r.supersededBy === team?.id)
+        .map((r) => r.agentId)
+        .sort(),
+    ).toEqual([ops, qa].sort());
+    expect(rows.filter((r) => r.agentId === f.agent.id).map((r) => [r.status, r.supersededBy])).toEqual([
+      ["active", null],
     ]);
   });
 });

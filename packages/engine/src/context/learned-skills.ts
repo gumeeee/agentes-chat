@@ -713,8 +713,13 @@ export async function shareAcrossAgents(deps: ContextDeps, orgId: string) {
         or(eq(contextItems.kind, "lesson"), howToSql()),
       ),
     );
+  // An agent that may not use `remember` ("Lembrar" off) gives nothing to the team: its items stay its own and as they
+  // are (ADR 0120, addendum of 2026-12-07).
+  const keeps = new Set<string>();
+  for (const id of new Set(rows.flatMap((r) => (r.agentId ? [r.agentId] : []))))
+    if (await writesMemory(db, orgId, id)) keeps.add(id);
   const groups = new Map<string, ContextItem[]>();
-  for (const r of rows) {
+  for (const r of rows.filter((x) => x.agentId && keeps.has(x.agentId))) {
     const key = `${r.kind}|${r.subjectKey}|${[...r.channelIds].sort().join(",")}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
