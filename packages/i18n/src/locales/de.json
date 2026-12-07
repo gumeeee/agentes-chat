@@ -6458,6 +6458,7 @@
       "lessons": "Lektionen",
       "fromTeam": "vom Team gelernt",
       "fromTeamRightHand": "von dir gelernt",
+      "noLearning": "Mit Kontext und Gedächtnis auf Lesen oder Kein Zugriff lernt dieser Agent nicht von selbst: Aus seinen Unterhaltungen wird nichts gespeichert.",
       "improvements": "Verbesserungen",
       "improvementsApplied": "angewendet",
       "full": "Ganzes Gedächtnis öffnen",

@@ -10,6 +10,7 @@ import {
   useTeamWeekPrefs,
   useUpdateSettings,
 } from "@agenteschat/client";
+import { learnsOnItsOwn } from "@agenteschat/client/lib/access-levels";
 import { errorText } from "@agenteschat/client/lib/errors";
 import { FIELD_LIMITS } from "@agenteschat/client/lib/field-limits";
 import { formatShortDate } from "@agenteschat/client/lib/format";
@@ -476,7 +477,7 @@ function LearnedList({ list }: { list: Memory[] }) {
 export function MemoryTab({ item }: { item?: string }) {
   const { t, i18n } = useTranslation();
   const { org } = useOrg();
-  const { agent, g } = useAgentEdit();
+  const { agent, g, resources } = useAgentEdit();
   const memory = useMemory(org.id, agent.id);
   const proposals = useProposals(org.id);
   const skills = useLearnedSkills(org.id, agent.id).data ?? [];
@@ -546,6 +547,8 @@ export function MemoryTab({ item }: { item?: string }) {
             <ProposalCard key={p.id} proposal={p} />
           ))}
           {isRightHand(agent) && <RightHandLearningCard />}
+          {/* "Lembrar" off: the learning jobs keep nothing from its conversations (ADR 0120). */}
+          {!learnsOnItsOwn(resources) && <p className="small muted">{t("agentPage.memory.noLearning")}</p>}
           {rules.length > 0 && <RulesCard rules={rules} />}
           <Card as="section" className="agp-card" aria-labelledby="mem-known">
             <CardHead

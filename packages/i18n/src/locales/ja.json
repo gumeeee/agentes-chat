@@ -6195,6 +6195,7 @@
       "lessons": "教訓",
       "fromTeam": "チームから学んだこと",
       "fromTeamRightHand": "あなたから学んだこと",
+      "noLearning": "コンテキストとメモリが「読み取り」または「アクセスなし」のとき、このエージェントは自分では学習しません。会話の内容はメモリになりません。",
       "improvements": "改善",
       "improvementsApplied": "適用済み",
       "full": "メモリ全体を開く",

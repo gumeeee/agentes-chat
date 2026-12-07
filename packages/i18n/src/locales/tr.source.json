@@ -15893,6 +15893,9 @@
   "agentPage.memory.fromTeamRightHand": {
     "value": "learned from you"
   },
+  "agentPage.memory.noLearning": {
+    "value": "With Context and memory on Read or No access, this agent doesn't learn on its own: nothing from its conversations becomes memory."
+  },
   "agentPage.memory.improvements": {
     "value": "Improvements"
   },

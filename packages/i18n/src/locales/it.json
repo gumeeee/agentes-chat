@@ -6718,6 +6718,7 @@
       "lessons": "Lezioni",
       "fromTeam": "imparate dal team",
       "fromTeamRightHand": "imparate da te",
+      "noLearning": "Con Contesto e memoria su Lettura o Nessun accesso, questo agente non impara da solo: nulla delle sue conversazioni diventa memoria.",
       "improvements": "Miglioramenti",
       "improvementsApplied": "applicati",
       "full": "Apri tutta la memoria",

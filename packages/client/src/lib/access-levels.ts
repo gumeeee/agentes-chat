@@ -49,6 +49,15 @@ export interface AccessResource {
 
 const on = (s: AccessState) => s === "granted" || s === "inherited";
 
+/**
+ * Whether the agent keeps memory on its own: it may use `remember` ("Lembrar"), the access the learning jobs follow
+ * (ADR 0120, addendum of 2026-12-07). Unknown (the access still loading): yes, so nothing claims otherwise.
+ */
+export function learnsOnItsOwn(resources: AccessResource[]) {
+  const remember = resources.find((r) => r.id === "area:context")?.tools.find((t) => t.name === "remember");
+  return !remember || on(remember.state);
+}
+
 /** Built-in areas, in the order the UI shows them. `memory:*` joins the context area. */
 export const AREA_ORDER = [
   "context",

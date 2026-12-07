@@ -6432,6 +6432,7 @@
       "lessons": "Dersler",
       "fromTeam": "ekipten öğrenildi",
       "fromTeamRightHand": "senden öğrenildi",
+      "noLearning": "Bağlam ve bellek Okuma veya Erişim yok olduğunda bu ajan kendi kendine öğrenmez: konuşmalarından hiçbir şey belleğe dönüşmez.",
       "improvements": "İyileştirmeler",
       "improvementsApplied": "uygulandı",
       "full": "Belleğin tamamını aç",

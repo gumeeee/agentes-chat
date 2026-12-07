@@ -6193,6 +6193,7 @@
       "lessons": "교훈",
       "fromTeam": "팀에게서 배움",
       "fromTeamRightHand": "당신에게서 배움",
+      "noLearning": "컨텍스트와 메모리가 읽기 또는 접근 안 함이면 이 에이전트는 스스로 배우지 않습니다. 대화 내용이 메모리가 되지 않습니다.",
       "improvements": "개선",
       "improvementsApplied": "적용됨",
       "full": "전체 메모리 열기",

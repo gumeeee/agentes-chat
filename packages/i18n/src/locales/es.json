@@ -6671,6 +6671,7 @@
       "lessons": "Lecciones",
       "fromTeam": "aprendidas del equipo",
       "fromTeamRightHand": "aprendidas de ti",
+      "noLearning": "Con Contexto y memoria en Lectura o Sin acceso, este agente no aprende por su cuenta: nada de sus conversaciones se convierte en memoria.",
       "improvements": "Mejoras",
       "improvementsApplied": "aplicadas",
       "full": "Abrir la memoria completa",

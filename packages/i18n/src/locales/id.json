@@ -6217,6 +6217,7 @@
       "lessons": "Pelajaran",
       "fromTeam": "dipelajari dari tim",
       "fromTeamRightHand": "dipelajari dari Anda",
+      "noLearning": "Dengan Konteks dan memori pada Baca atau Tanpa akses, agen ini tidak belajar sendiri: tidak ada dari percakapannya yang menjadi memori.",
       "improvements": "Perbaikan",
       "improvementsApplied": "diterapkan",
       "full": "Buka memori lengkap",

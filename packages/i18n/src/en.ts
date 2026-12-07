@@ -7010,6 +7010,9 @@ export const en = {
       fromTeam: "learned from the team",
       /** The right hand keeps what it learns per person: only that person's runs read it. */
       fromTeamRightHand: "learned from you",
+      /** Context and memory below "Read and write": the learning jobs keep nothing from its conversations (ADR 0120). */
+      noLearning:
+        "With Context and memory on Read or No access, this agent doesn't learn on its own: nothing from its conversations becomes memory.",
       /** What agents (or people) applied to this agent's instructions, role, apps and settings (ADR 0219). */
       improvements: "Improvements",
       improvementsApplied: "applied",

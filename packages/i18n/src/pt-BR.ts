@@ -6905,6 +6905,8 @@ export const ptBR = {
       lessons: "Lições",
       fromTeam: "aprendidas com o time",
       fromTeamRightHand: "aprendidas com você",
+      noLearning:
+        "Com Contexto e memória em Ler ou Sem acesso, este agente não aprende sozinho: nada das conversas vira memória.",
       /** What agents (or people) applied to this agent's instructions, role, apps and settings (ADR 0219). */
       improvements: "Melhorias",
       improvementsApplied: "aplicadas",
