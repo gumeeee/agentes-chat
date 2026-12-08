@@ -29,7 +29,10 @@ after the card. Measured on one instance, 8 of 33 cards in a day went out withou
    brain's own lead is. The model's words follow as a message of their own. Words equal to the text once whitespace is
    collapsed are not posted twice. Amended 2026-12-08: a text that comes with its server's card (ADR 0190,
    `chat.agentes/choices`) closes the reply. The run posts the text with the card and none of the model's words after
-   it, so the card is the last thing in the room and the end-of-turn judge has no words to hold against it.
+   it, so the card is the last thing in the room and the end-of-turn judge has no words to hold against it. One
+   exception: when the run then pauses on a question (`ask_user`), the pause keeps its order, so the model's lead and
+   the question still come after the card (`published-text.test.ts`, "a pause after a connector's card keeps its
+   order").
 4. Files waiting for the reply (ADR 0217) go on the published text's message.
 5. The model never writes the text, but every rule of the run's own posts applies to it: credentials are masked as in
    any reply (ADR 0053 §3, ADR 0117), the right hand's scrub (ADR 0137 §4), `readOutside`, confidential threads. The
