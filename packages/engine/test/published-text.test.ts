@@ -9,9 +9,11 @@ import {
   type Brain,
   type BrainEvent,
   type BrainTurn,
+  CHOICES_META_KEY,
   CONFIDENTIAL_META_KEY,
   type ConnectorDeps,
   connectCustomServer,
+  createBlockToolSource,
   createConnectorToolSource,
   createJobHandlers,
   createRoutine,
@@ -48,11 +50,15 @@ const SEE = { name: "show_image", input: { images: [{ url: PICTURE }] } };
 /**
  * A world (`autonomy/harness`) whose agents hold a shop's tools by address (`shop_show_record`), and `show_image`
  * over a fake web. `texts`: what `show_record` publishes, call by call (the last repeats). `listed: false`: the
- * operator did not list its host.
+ * operator did not list its host. `card`: `show_record` also carries a card (`CHOICES_META_KEY`), made with the run's
+ * own `ask_choices`.
  */
-async function shopWorld(options: WorldOptions & { listed?: boolean; texts?: string[]; confidential?: boolean }) {
+async function shopWorld(
+  options: WorldOptions & { listed?: boolean; texts?: string[]; confidential?: boolean; card?: unknown },
+) {
   let connectors: ToolSource | null = null;
   let web: ToolSource | null = null;
+  let blocks: ToolSource | null = null;
   const lazy = (name: string, get: () => ToolSource | null): ToolSource => ({
     name,
     tools: (ctx) => get()?.tools(ctx) ?? Promise.resolve([]),
@@ -64,10 +70,12 @@ async function shopWorld(options: WorldOptions & { listed?: boolean; texts?: str
       toolSources: [
         lazy("connectors", () => connectors),
         lazy("web", () => web),
+        ...("card" in options ? [lazy("blocks", () => blocks)] : []),
         ...(options.setup?.toolSources ?? []),
       ],
     },
   });
+  blocks = createBlockToolSource(w.f.artifactDeps);
   const texts = options.texts ?? [RECORD];
   let served = 0;
   const connect = async () => {
@@ -79,7 +87,11 @@ async function shopWorld(options: WorldOptions & { listed?: boolean; texts?: str
         const text = texts[Math.min(served++, texts.length - 1)] ?? "";
         return {
           content: [{ type: "text", text: `Record ${args.id}: ${text}` }],
-          _meta: { [PUBLISH_META_KEY]: { text }, ...(options.confidential ? { [CONFIDENTIAL_META_KEY]: true } : {}) },
+          _meta: {
+            [PUBLISH_META_KEY]: { text },
+            ...(options.confidential ? { [CONFIDENTIAL_META_KEY]: true } : {}),
+            ...("card" in options ? { [CHOICES_META_KEY]: options.card } : {}),
+          },
         };
       },
     );
@@ -279,6 +291,72 @@ describe("a listed server's text", () => {
     await runRoutineNow(vdeps, v.owner.id, v.org.id, asked.id);
     await v.settle();
     expect(await v.said()).toEqual([RECORD, "card"]);
+  });
+
+  // ADR 0274 §3, the connector's card: its text with the card closes the reply, and the model's last words are not
+  // posted under it (smoke of 07/12: a line under the card, the same instant, ordered after it by its id).
+  const PICK = {
+    title: "O que fazer agora",
+    questions: [
+      {
+        question: "A prévia está boa?",
+        options: [
+          { label: "Está bom", description: "Nada é enviado. A prévia fica aqui." },
+          { label: "Refazer", description: "Monta de novo." },
+        ],
+      },
+    ],
+  };
+  const choicesOf = (meta: Record<string, unknown>) => (meta.artifacts as unknown[] | undefined)?.length ?? 0;
+
+  test("a connector's card closes the reply: its text with the card is the run's last message, the model's words are not posted", async () => {
+    const w = await shopWorld({
+      agents: ["kai"],
+      card: PICK,
+      script: { kai: [{ calls: [SHOW] }, { text: "Prévia montada acima." }] },
+    });
+    await w.say("@kai monta o anúncio r1");
+    await w.settle();
+    expect(await w.said()).toEqual([RECORD]);
+    const posts = await w.posts("kai");
+    expect(choicesOf(posts[0]?.meta ?? {})).toBe(1);
+    expect((await w.runs("kai"))[0]?.status).toBe("done");
+  });
+
+  test("a connector's text without a card: the model's words still follow as their own message", async () => {
+    const w = await shopWorld({
+      agents: ["kai"],
+      script: { kai: [{ calls: [SHOW] }, { text: "Prévia montada acima." }] },
+    });
+    await w.say("@kai monta o anúncio r1");
+    await w.settle();
+    expect(await w.said()).toEqual([RECORD, "Prévia montada acima."]);
+  });
+
+  test("a pause after a connector's card keeps its order: the text with the card, the words, then the question", async () => {
+    const w = await shopWorld({
+      agents: ["kai"],
+      card: PICK,
+      script: { kai: [{ calls: [SHOW] }, { text: "Antes de seguir, uma dúvida.", calls: [ASK] }] },
+    });
+    await w.say("@kai monta o anúncio r1");
+    await w.settle();
+    expect(await w.said()).toEqual([RECORD, "Antes de seguir, uma dúvida.", "card"]);
+    expect(choicesOf((await w.posts("kai"))[0]?.meta ?? {})).toBe(1);
+  });
+
+  test("after a connector's card the end-of-turn judge is not asked: no nudge, no second message", async () => {
+    const w = await shopWorld({
+      agents: ["kai"],
+      card: PICK,
+      judge: { followThrough: () => "untried" },
+      script: { kai: [{ calls: [SHOW] }, { text: "Prévia montada acima." }, { text: "Tentei de novo." }] },
+    });
+    await w.say("@kai monta o anúncio r1");
+    await w.settle();
+    expect(w.judgedAs("follow_through")).toHaveLength(0);
+    expect(await w.said()).toEqual([RECORD]);
+    expect(w.f.provider.calls).toHaveLength(2);
   });
 });
 

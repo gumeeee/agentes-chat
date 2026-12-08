@@ -154,6 +154,8 @@ export interface PublishedText {
   text: string;
   serverId: string;
   tool: string;
+  /** It carries the connector's card (`CHOICES_META_KEY`): it closes the reply, no words of the model follow it. */
+  card?: boolean;
 }
 
 /** A task handed on, as a reply's chip reads it: the task, its agent and its conversation's root (the thread). */

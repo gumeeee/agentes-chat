@@ -811,7 +811,15 @@ export function createToolGateway(deps: {
     const made = await outputOf(ask, card as Record<string, unknown>, ctx);
     if (made.isError || !made.data?.artifact) return plain;
     connectorCards.add(runId);
-    return { ...output, content: `${output.content}\n\n${CARD_MADE_NOTE}`, data: { ...data, ...made.data } };
+    // Its text carries the card, and closes the reply (ADR 0274 §3): the run posts no words of the model after it.
+    const published = Array.isArray(data.published)
+      ? { published: (data.published as Record<string, unknown>[]).map((p) => ({ ...p, card: true })) }
+      : {};
+    return {
+      ...output,
+      content: `${output.content}\n\n${CARD_MADE_NOTE}`,
+      data: { ...data, ...published, ...made.data },
+    };
   }
 
   async function run(

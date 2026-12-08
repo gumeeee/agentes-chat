@@ -6866,7 +6866,9 @@ async function executeRunInner(
       const silent =
         (!held && Boolean(transcript.reacted) && restatesReaction(said)) ||
         (!held && Boolean(transcript.mediaSent) && !said && noCards) ||
-        (Boolean(transcript.reported) && noCards);
+        (Boolean(transcript.reported) && noCards) ||
+        // A connector's text with its card closes the reply (ADR 0274 §3): the model's words are not posted after it.
+        Boolean(transcript.published?.some((p) => p.card));
       // Its own words: this turn's, with the reply it held back, or that reply alone when this turn adds nothing. A
       // reply held for its wording is the answer when its rewrite writes nothing (a tool call alone, an empty turn, an
       // emoji repeating its reaction).
@@ -7225,14 +7227,15 @@ async function executeRunInner(
         const home = workEnd(
           t.stuck?.endAt !== undefined ? "run.stuck" : t.wrapUpNoted ? "run.too_many_tool_calls" : undefined,
         );
-        const message = text
-          ? await post(
-              tx,
-              workThread(),
-              text,
-              withFallback(t, withCode({ ...takeMemoryUpdates(t), ...ended, ...home }, code)),
-            )
-          : null;
+        const message =
+          text || t.published?.length
+            ? await post(
+                tx,
+                workThread(),
+                text,
+                withFallback(t, withCode({ ...takeMemoryUpdates(t), ...ended, ...home }, code)),
+              )
+            : null;
         t.postedUpTo = t.messages.length;
         if (message) t.postedCount++;
         if (message) {

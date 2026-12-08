@@ -1,6 +1,6 @@
 # 0274. A listed server's text posted as it came
 
-- Status: Proposed
+- Status: Proposed. Amended 2026-12-08: a text that comes with its server's card closes the reply (§3)
 - Date: 2026-12-02
 - Extends: ADR 0181 (the list of an instance's own MCP hosts), ADR 0190 (a listed server's `_meta` on a tool result),
   ADR 0217 (pictures go on the reply), ADR 0207 (one line before slow work), ADR 0053 §5 (a background run speaks
@@ -27,7 +27,9 @@ after the card. Measured on one instance, 8 of 33 cards in a day went out withou
    text alone before the cards when the model wrote nothing. This holds on every path that pauses on a card, a computer
    brain's bridged calls included. There, the text is posted when the turn ends, timed just before the card, as the
    brain's own lead is. The model's words follow as a message of their own. Words equal to the text once whitespace is
-   collapsed are not posted twice.
+   collapsed are not posted twice. Amended 2026-12-08: a text that comes with its server's card (ADR 0190,
+   `chat.agentes/choices`) closes the reply. The run posts the text with the card and none of the model's words after
+   it, so the card is the last thing in the room and the end-of-turn judge has no words to hold against it.
 4. Files waiting for the reply (ADR 0217) go on the published text's message.
 5. The model never writes the text, but every rule of the run's own posts applies to it: credentials are masked as in
    any reply (ADR 0053 §3, ADR 0117), the right hand's scrub (ADR 0137 §4), `readOutside`, confidential threads. The
