@@ -6739,8 +6739,10 @@ async function executeRunInner(
         transcript.cutReplies = (transcript.cutReplies ?? 0) + 1;
         await saveTranscript(db, transcript);
         if (transcript.cutReplies > MAX_CUT_REPLIES) {
-          // It changed something (receipts, memory, files): people see it, or they would ask again and do it twice.
+          // It changed something (receipts, memory, files) or a person approved an action that ran (its card is posted,
+          // and a connector's action leaves no receipt): people see it, or they would ask again and do it twice.
           const changed =
+            transcript.postedCount > 0 ||
             (transcript.memoryUpdates ?? []).length > 0 ||
             (transcript.artifacts ?? []).length > 0 ||
             (await hasUnpostedReceipts(db, run));
