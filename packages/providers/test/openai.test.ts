@@ -242,6 +242,29 @@ describe("OpenAI adapter (Responses API, scripted transport)", () => {
     expect(result.stopReason).toBe("end_turn");
   });
 
+  test.each([
+    ["whole", '{"pr":42}', { pr: 42 }],
+    ["with unreadable arguments", '{"pr":4', {}],
+  ])("a call %s in a reply cut at the output cap is still a cut reply", async (_case, args, input) => {
+    const response = baseResponse({
+      status: "incomplete",
+      incomplete_details: { reason: "max_output_tokens" },
+      output: [{ type: "function_call", id: "fc_1", call_id: "call_1", name: "github_get_pr", arguments: args }],
+    });
+    const { fetcher } = scripted(
+      sse([
+        { type: "response.created", response: baseResponse({ status: "in_progress" }) },
+        { type: "response.incomplete", response },
+      ]),
+    );
+    const result = await createOpenAIProvider({ fetch: fetcher }).stream(
+      { model: "gpt-6-sol", system: "s", messages: [{ role: "user", content: "hi" }], maxTokens: 1000 },
+      { apiKey: "sk-key", onDelta: () => {} },
+    );
+    expect(result.stopReason).toBe("max_tokens");
+    expect(result.content).toEqual([{ type: "tool_use", id: "call_1", name: "github_get_pr", input }]);
+  });
+
   test("effort none: reasoning off on a model that allows it, low on the others", async () => {
     const effortOf = async (model: string) => {
       const { fetcher, requests } = scripted(

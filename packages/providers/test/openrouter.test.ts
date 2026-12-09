@@ -502,6 +502,17 @@ describe("OpenRouter adapter (Chat Completions, scripted transport)", () => {
     }
   });
 
+  test("a whole call before the output cap is still a cut reply", async () => {
+    setOpenRouterModels(models());
+    const fn = { name: "github_get_pr", arguments: '{"pr":42}' };
+    const { fetcher } = scripted({
+      body: sse([delta({ tool_calls: [{ index: 0, id: "c1", function: fn }] }, "length")]),
+    });
+    const r = await call({}, fetcher).result;
+    expect(r.stopReason).toBe("max_tokens");
+    expect(r.content).toEqual([{ type: "tool_use", id: "c1", name: "github_get_pr", input: { pr: 42 } }]);
+  });
+
   test("errors: a bad key and no credit aren't retried; limits, outages and a failure inside the stream are", async () => {
     const json = (status: number, code: number, message: string) => ({
       status,

@@ -405,6 +405,21 @@ describe("Gemini adapter (Interactions API, scripted transport)", () => {
     const { provider } = gemini(sse([created(), ...said(0, "Cut"), completed("incomplete")]));
     expect((await provider.stream(request(), quiet)).stopReason).toBe("max_tokens");
   });
+
+  test("a whole call before the output cap is still a cut reply", async () => {
+    const { provider } = gemini(
+      sse([
+        created(),
+        start(0, { type: "function_call", id: "fc_1", name: "github_get_pr", arguments: {} }),
+        delta(0, { type: "arguments_delta", arguments: '{"pr":42}' }),
+        stop(0),
+        completed("incomplete"),
+      ]),
+    );
+    const result = await provider.stream(request(), quiet);
+    expect(result.stopReason).toBe("max_tokens");
+    expect(result.content).toEqual([{ type: "tool_use", id: "fc_1", name: "github_get_pr", input: { pr: 42 } }]);
+  });
 });
 
 describe("server-sent events over fetch", () => {

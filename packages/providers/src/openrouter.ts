@@ -701,15 +701,17 @@ export function createOpenRouterProvider(
             return [{ type: "tool_use" as const, id: c.id || `call_${i}`, name: c.name, input }];
           }),
         ];
-        const stopReason: StopReason = content.some((b) => b.type === "tool_use")
-          ? "tool_use"
-          : finish === "length"
+        // The cut before its calls: one cut off may be missing part of its input.
+        const stopReason: StopReason =
+          finish === "length"
             ? "max_tokens"
-            : finish === "content_filter"
-              ? "refusal"
-              : finish === "stop"
-                ? "end_turn"
-                : "other";
+            : content.some((b) => b.type === "tool_use")
+              ? "tool_use"
+              : finish === "content_filter"
+                ? "refusal"
+                : finish === "stop"
+                  ? "end_turn"
+                  : "other";
         const cost = usage && !compatible ? costOf(usage) : undefined;
         return {
           text,

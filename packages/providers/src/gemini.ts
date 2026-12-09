@@ -198,10 +198,11 @@ export function createGeminiProvider(
         const content = steps.flatMap((s) => (s ? [blockOf(s)] : [])).filter((b) => b.type !== "text" || b.text);
         const stopReason: StopReason = blocked
           ? "refusal"
-          : content.some((b) => b.type === "tool_use")
-            ? "tool_use"
-            : status === "incomplete"
-              ? "max_tokens"
+          : // Before its calls: one cut off may be missing part of its input.
+            status === "incomplete"
+            ? "max_tokens"
+            : content.some((b) => b.type === "tool_use")
+              ? "tool_use"
               : status === "completed"
                 ? "end_turn"
                 : "other";

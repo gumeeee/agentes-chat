@@ -330,10 +330,11 @@ function fromResponse(response: Response): ModelResult {
   const written = (usage?.input_tokens_details as { cache_write_tokens?: number } | undefined)?.cache_write_tokens ?? 0;
   const stopReason: StopReason = refused
     ? "refusal"
-    : content.some((b) => b.type === "tool_use")
-      ? "tool_use"
-      : response.status === "incomplete" && response.incomplete_details?.reason === "max_output_tokens"
-        ? "max_tokens"
+    : // Before its calls: one cut off may be missing part of its input.
+      response.status === "incomplete" && response.incomplete_details?.reason === "max_output_tokens"
+      ? "max_tokens"
+      : content.some((b) => b.type === "tool_use")
+        ? "tool_use"
         : response.status === "completed"
           ? "end_turn"
           : "other";
