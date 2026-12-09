@@ -117,7 +117,7 @@ Tests: `honesty.test.ts` (where unbacked holds, once per run, the permission pro
 A reply that hit its output limit while writing a tool call ended its turn as an answer: the call stayed in the history with no result, so the provider refused the next request, and a routine with no words in that reply ended as `silent` with its work undone.
 
 1. **Never run, always answered.** A call left in a reply that didn't stop to call tools gets an error result saying nothing was done, and the model goes again. This comes before the turn-end decision, so no nudge or judgment is spent on it, and cut calls don't count as progress.
-2. **Two per run** (`MAX_CUT_REPLIES`, `Transcript.cutReplies`), apart from `CONTINUE.maxPerRun`; the third ends the run with `empty_reply_limit`.
-3. **The cut wins in every adapter.** OpenAI, Gemini and OpenRouter report `max_tokens` for a cut reply even when it holds a call, as Anthropic's API does.
+2. **Two per run** (`MAX_CUT_REPLIES`, `Transcript.cutReplies`), apart from `CONTINUE.maxPerRun`; the third ends the run with `empty_reply_limit`. A run that had already changed something posts it instead, on the line that says it hit its output limit, so nobody asks again and has it done twice; a background run still fails.
+3. **The cut wins in every adapter.** OpenAI, Gemini and OpenRouter report `max_tokens` for a cut reply even when it holds a call, as Anthropic's API does. A call whose input stops halfway comes back empty (`{}`) instead of as an unreadable reply to try again.
 
 Tests: `cut-tool-calls.test.ts`, and each adapter's own.

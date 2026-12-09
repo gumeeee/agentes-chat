@@ -808,6 +808,31 @@ describe("what a run owes", () => {
     expect(posted.map((m) => m.meta.bodyCode)).toEqual(["no_reply_limit"]);
   });
 
+  test("the same when it runs out of tries at a cut call: what it changed is never left unsaid", async () => {
+    f = await setup({
+      toolSources: [workTools()],
+      reply: (_req, call) =>
+        call === 1
+          ? { chunks: [], toolUses: [{ name: "file_issue", input: {} }] }
+          : { chunks: [], toolUses: [{ name: "file_issue", input: {} }], stopReason: "max_tokens" },
+    });
+    const ask = await insertMessage(f.db, {
+      orgId: f.org.id,
+      channelId: f.general.id,
+      author: { type: "person", userId: f.owner.id },
+      body: "@dev registra o bug do checkout",
+    });
+    const [run] = await f.db.transaction((tx) => createAgentRuns(tx, ask, [f.agent.id], "mention"));
+    await drainOutbox(f.db, f.handlers);
+
+    expect(f.provider.calls.length).toBe(4);
+    expect((await runById(run?.id ?? ""))?.status).toBe("done");
+    const posted = await agentMessages();
+    expect(posted.map((m) => m.meta.bodyCode)).toEqual(["no_reply_limit"]);
+    const actions = await f.db.select().from(schema.agentActions);
+    expect(actions.map((a) => a.messageId)).toEqual([posted[0]?.id ?? ""]);
+  });
+
   test("a message read at the cap is never lost: it gets a run of its own", async () => {
     let queued = "";
     let looks = 0;

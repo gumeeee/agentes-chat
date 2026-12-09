@@ -1235,7 +1235,7 @@ const NOT_RUN_BY_RESTART =
   "Interrupted by a server restart before it ran: nothing was done. Call it again if it's still needed.";
 /** The result of a call in a reply cut off at its output limit: it may be missing part of its input, so it never runs. */
 const NOT_RUN_CUT_OFF =
-  "Not run: your reply hit its output limit and was cut off, so nothing was done. Make the call again, whole, if it's still needed.";
+  "Not run: your reply hit its output limit and was cut off, so nothing was done. Make the call again, whole, if it's still needed; if it doesn't fit in one reply, split the work into smaller calls.";
 /** Replies cut off with tool calls a run may try again; one more ends it. */
 const MAX_CUT_REPLIES = 2;
 /** Put before the error of a call still running when a server restart began: the restart may be what ended it. */
@@ -6738,7 +6738,16 @@ async function executeRunInner(
         });
         transcript.cutReplies = (transcript.cutReplies ?? 0) + 1;
         await saveTranscript(db, transcript);
-        if (transcript.cutReplies > MAX_CUT_REPLIES) return fail("empty_reply_limit");
+        if (transcript.cutReplies > MAX_CUT_REPLIES) {
+          // It changed something (receipts, memory, files): people see it, or they would ask again and do it twice.
+          const changed =
+            (transcript.memoryUpdates ?? []).length > 0 ||
+            (transcript.artifacts ?? []).length > 0 ||
+            (await hasUnpostedReceipts(db, run));
+          if (run.background || !changed) return fail("empty_reply_limit");
+          const line = noReplyLine("max_tokens");
+          return closeWith(line.text, line.code, { receipts: true });
+        }
         continue;
       }
       closing = true;
