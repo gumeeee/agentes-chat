@@ -513,6 +513,18 @@ describe("OpenRouter adapter (Chat Completions, scripted transport)", () => {
     expect(r.content).toEqual([{ type: "tool_use", id: "c1", name: "github_get_pr", input: { pr: 42 } }]);
   });
 
+  test("a call cut off in the middle of its input is a cut reply, never a failure to try again", async () => {
+    setOpenRouterModels(models());
+    const fn = { name: "github_get_pr", arguments: '{"pr":4' };
+    const body = (finish: string) => sse([delta({ tool_calls: [{ index: 0, id: "c1", function: fn }] }, finish)]);
+    const r = await call({}, scripted({ body: body("length") }).fetcher).result;
+    expect(r.stopReason).toBe("max_tokens");
+    expect(r.content).toEqual([{ type: "tool_use", id: "c1", name: "github_get_pr", input: {} }]);
+    // The same input in a reply that wasn't cut is still unreadable.
+    const e = await failure(call({}, scripted({ body: body("tool_calls") }).fetcher).result);
+    expect(e).toMatchObject({ retryable: true });
+  });
+
   test("errors: a bad key and no credit aren't retried; limits, outages and a failure inside the stream are", async () => {
     const json = (status: number, code: number, message: string) => ({
       status,

@@ -420,6 +420,21 @@ describe("Gemini adapter (Interactions API, scripted transport)", () => {
     expect(result.stopReason).toBe("max_tokens");
     expect(result.content).toEqual([{ type: "tool_use", id: "fc_1", name: "github_get_pr", input: { pr: 42 } }]);
   });
+
+  test("a call cut off in the middle of its input is a cut reply, never a failure to try again", async () => {
+    const half = [
+      created(),
+      start(0, { type: "function_call", id: "fc_1", name: "github_get_pr", arguments: {} }),
+      delta(0, { type: "arguments_delta", arguments: '{"pr":4' }),
+      stop(0),
+    ];
+    const result = await gemini(sse([...half, completed("incomplete")])).provider.stream(request(), quiet);
+    expect(result.stopReason).toBe("max_tokens");
+    expect(result.content).toEqual([{ type: "tool_use", id: "fc_1", name: "github_get_pr", input: {} }]);
+    // The same input in a reply that wasn't cut is still unreadable.
+    const whole = gemini(sse([...half, completed("completed")])).provider.stream(request(), quiet);
+    expect(whole).rejects.toThrow("could not read the model's reply");
+  });
 });
 
 describe("server-sent events over fetch", () => {

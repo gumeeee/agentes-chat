@@ -696,7 +696,10 @@ export function createOpenRouterProvider(
             try {
               input = (c.args ? JSON.parse(c.args) : {}) as Record<string, unknown>;
             } catch (error) {
-              throw new ProviderError(`could not read the model's reply: ${(error as Error).message}`, true);
+              // Cut off in the middle of its input: the call never runs, so there's nothing to read again.
+              if (finish !== "length")
+                throw new ProviderError(`could not read the model's reply: ${(error as Error).message}`, true);
+              input = {};
             }
             return [{ type: "tool_use" as const, id: c.id || `call_${i}`, name: c.name, input }];
           }),
