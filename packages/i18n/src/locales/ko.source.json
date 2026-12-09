@@ -48747,10 +48747,10 @@
     "value": "Done."
   },
   "chat.body.no_reply": {
-    "value": "The AI ended its turn without writing a reply. What it changed is below. Ask again for its answer."
+    "value": "The AI ended its turn without writing a reply. What it changed is in this conversation. Ask again for its answer."
   },
   "chat.body.no_reply_limit": {
-    "value": "The AI hit its output limit before writing a reply. What it changed is below. Ask again for its answer."
+    "value": "The AI hit its output limit before writing a reply. What it changed is in this conversation. Ask again for its answer."
   },
   "chat.body.stretch_paused_runs": {
     "value": {

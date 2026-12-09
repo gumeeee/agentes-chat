@@ -20593,10 +20593,11 @@ export const en = {
       /** Older messages only: a run no longer stands in for a reply the model didn't write. */
       done: "Done.",
       /** What a run changed, when the model wrote no reply (its last call ended with no words). */
-      no_reply: "The AI ended its turn without writing a reply. What it changed is below. Ask again for its answer.",
+      no_reply:
+        "The AI ended its turn without writing a reply. What it changed is in this conversation. Ask again for its answer.",
       /** The same, its last call cut at the output limit (often while thinking) before any words. */
       no_reply_limit:
-        "The AI hit its output limit before writing a reply. What it changed is below. Ask again for its answer.",
+        "The AI hit its output limit before writing a reply. What it changed is in this conversation. Ask again for its answer.",
       stretch_paused_runs_one: "{{agents}} paused to check with you before going on",
       stretch_paused_runs_other: "{{agents}} paused to check with you before going on",
       stretch_paused_spend_one: "{{agents}} paused to check with you · used {{percent}}% of the month's budget",

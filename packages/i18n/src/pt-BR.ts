@@ -20381,9 +20381,9 @@ export const ptBR = {
       surfaceVoiceDropped: "Não consegui entender esse áudio. Pode mandar de novo ou escrever?",
       done: "Pronto.",
       no_reply:
-        "A IA terminou a vez dela sem escrever uma resposta. O que ela mudou está abaixo. Peça de novo a resposta.",
+        "A IA terminou a vez dela sem escrever uma resposta. O que ela mudou está nesta conversa. Peça de novo a resposta.",
       no_reply_limit:
-        "A IA chegou ao limite de saída antes de escrever uma resposta. O que ela mudou está abaixo. Peça de novo a resposta.",
+        "A IA chegou ao limite de saída antes de escrever uma resposta. O que ela mudou está nesta conversa. Peça de novo a resposta.",
       /**
        * A stretch's pause card (ADR 0089): `agents` their names, `count` how many; `percent` the share of each one's
        * monthly budget, and with `_cost` it in money (`amount`).

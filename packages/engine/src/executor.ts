@@ -6739,13 +6739,13 @@ async function executeRunInner(
         transcript.cutReplies = (transcript.cutReplies ?? 0) + 1;
         await saveTranscript(db, transcript);
         if (transcript.cutReplies > MAX_CUT_REPLIES) {
-          // It changed something (receipts, memory, files) or a person approved an action that ran (its card is posted,
-          // and a connector's action leaves no receipt): people see it, or they would ask again and do it twice.
+          // It changed something (receipts, memory, files) or a person approved an action that ran (a connector's action
+          // leaves no receipt): people see it, or they would ask again and do it twice. A message it posted is no change.
           const changed =
-            transcript.postedCount > 0 ||
             (transcript.memoryUpdates ?? []).length > 0 ||
             (transcript.artifacts ?? []).length > 0 ||
-            (await hasUnpostedReceipts(db, run));
+            (await hasUnpostedReceipts(db, run)) ||
+            (await approvedActionRan(db, run));
           if (run.background || !changed) return fail("empty_reply_limit");
           const line = noReplyLine("max_tokens");
           return closeWith(line.text, line.code, { receipts: true });
@@ -8273,11 +8273,11 @@ function noReplyLine(stop: StopReason | undefined) {
   return stop === "max_tokens"
     ? {
         code: "no_reply_limit",
-        text: "The AI hit its output limit before writing a reply. What it changed is below. Ask again for its answer.",
+        text: "The AI hit its output limit before writing a reply. What it changed is in this conversation. Ask again for its answer.",
       }
     : {
         code: "no_reply",
-        text: "The AI ended its turn without writing a reply. What it changed is below. Ask again for its answer.",
+        text: "The AI ended its turn without writing a reply. What it changed is in this conversation. Ask again for its answer.",
       };
 }
 
@@ -8553,6 +8553,18 @@ async function runJobElsewhere(db: Executor, runId: string, jobId: string | unde
     )
     .limit(1);
   return Boolean(other);
+}
+
+/**
+ * Whether an action a person approved on this run's card ran without an error. Refused, failed, or with no result
+ * recorded (cut off halfway, so nobody knows how it ended) is no.
+ */
+async function approvedActionRan(db: Executor, run: Pick<AgentRun, "id" | "orgId">): Promise<boolean> {
+  const rows = await db
+    .select({ result: approvals.result })
+    .from(approvals)
+    .where(and(eq(approvals.orgId, run.orgId), eq(approvals.runId, run.id), sql`${approvals.executedAt} is not null`));
+  return rows.some((a) => a.result?.isError === false);
 }
 
 /** Whether the run changed something people haven't seen yet: receipts not on any message (ADR 0037). */

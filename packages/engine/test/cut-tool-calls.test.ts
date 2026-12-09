@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { eq, schema } from "@agenteschat/db";
-import type { ModelRequest } from "@agenteschat/providers";
+import { type ModelRequest, systemText } from "@agenteschat/providers";
 import {
+  answerQuestion,
+  createAgent,
   decideApprovals,
   drainOutbox,
   postPersonMessage,
@@ -183,48 +185,214 @@ describe("a tool call cut off at the output limit", () => {
     expect(routineRun).toMatchObject({ status: "failed", code: "empty_reply_limit" });
   });
 
-  test("after a person approved an action that ran: cut three times, the run ends done and says so", async () => {
-    // A connector's action leaves no receipt (`recordAgentActions` is for the engine's own changes): the card
-    // (`postedCount`) is the only trace that anything was done and people saw it.
-    const approved: ToolSource = {
-      name: "approved",
-      tools: async () => [
-        {
-          name: "goal_upsert",
-          description: "Record a goal",
-          scope: "",
-          sensitive: true,
-          inputSchema: { type: "object", properties: { month: { type: "string" } } },
-          describe: () => ({ title: "Meta" }),
-          execute: async (input) => {
-            ran.push(input);
-            return { content: "recorded" };
-          },
+  /** A connector's action: it waits for a person, and leaves no receipt (`recordAgentActions` is the engine's own). */
+  const approvable = (result: { content: string; isError?: boolean }): ToolSource => ({
+    name: "approvable",
+    tools: async () => [
+      {
+        name: "goal_upsert",
+        description: "Record a goal",
+        scope: "",
+        sensitive: true,
+        inputSchema: { type: "object", properties: { month: { type: "string" } } },
+        describe: () => ({ title: "Meta" }),
+        execute: async (input) => {
+          ran.push(input);
+          return result;
         },
-      ],
-    };
-    const input = { why: "A pessoa pediu para gravar a meta de dezembro no painel.", month: "2026-12" };
-    f = await setup({
-      toolSources: [approved],
-      reply: (_req, n) => (n === 1 ? { chunks: [], toolUses: [{ name: "goal_upsert", input }] } : cut([`cut ${n}`])),
-    });
-    await ask();
+      },
+    ],
+  });
+  /** Asks for the action, with a line before its card, then every reply is cut. */
+  const asksThenCut = (n: number) =>
+    n === 1
+      ? {
+          chunks: ["Vou gravar a meta de dezembro."],
+          toolUses: [
+            {
+              name: "goal_upsert",
+              input: { why: "A pessoa pediu para gravar a meta de dezembro no painel.", month: "2026-12" },
+            },
+          ],
+        }
+      : cut([`cut ${n}`]);
+  const decide = async (decision: "approve" | "refuse") => {
     const [pending] = await f.db.select().from(schema.approvals);
-    expect(await runRow()).toMatchObject({ status: "waiting_approval" });
+    expect(pending?.status).toBe("pending");
     await decideApprovals({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, {
       ids: [pending?.id ?? ""],
-      decision: "approve",
+      decision,
     });
     await drainOutbox(f.db, f.handlers);
+  };
+  /** The codes of the lines the server wrote, its approval cards aside. */
+  const codes = async () =>
+    (await f.db.select().from(schema.messages)).flatMap((m) =>
+      m.authorType === "agent" && m.meta.bodyCode && !m.meta.approvalId ? [m.meta.bodyCode] : [],
+    );
+
+  test("after a person approved an action that ran: cut three times, the run ends done and says so", async () => {
+    f = await setup({
+      toolSources: [approvable({ content: "recorded" })],
+      reply: (_req, n) => asksThenCut(n),
+    });
+    await ask();
+    expect(await runRow()).toMatchObject({ status: "waiting_approval" });
+    await decide("approve");
 
     expect(ran).toEqual([{ month: "2026-12" }]);
     expect(f.provider.calls.length).toBe(4);
     expect(await runRow()).toMatchObject({ status: "done" });
-    const said = (await f.db.select().from(schema.messages)).filter(
-      (m) => m.authorType === "agent" && !m.meta.approvalId,
-    );
-    expect(said.map((m) => m.meta.bodyCode)).toEqual(["no_reply_limit"]);
+    expect(await codes()).toEqual(["no_reply_limit"]);
   });
+
+  test("an action approved on another run says nothing of this one", async () => {
+    f = await setup({
+      toolSources: [approvable({ content: "recorded" })],
+      reply: (_req, n) => asksThenCut(n),
+    });
+    await ask();
+    await decide("approve");
+    await ask();
+
+    expect(f.provider.calls.length).toBe(7);
+    const ends = (await f.db.select().from(schema.agentRuns)).map((r) => [r.status, r.error]);
+    expect(ends.sort()).toEqual([
+      ["done", null],
+      ["failed", "empty_reply_limit"],
+    ]);
+    expect(await codes()).toEqual(["no_reply_limit"]);
+  });
+
+  test.each([
+    ["was refused", "refuse", 0],
+    ["ran and failed", "approve", 1],
+  ] as const)(
+    "the action it asked for %s: cut three times, it fails and never says it changed something",
+    async (_what, decision, times) => {
+      f = await setup({
+        toolSources: [approvable({ content: "The panel refused it", isError: true })],
+        reply: (_req, n) => asksThenCut(n),
+      });
+      await ask();
+      await decide(decision);
+
+      expect(ran.length).toBe(times);
+      expect(f.provider.calls.length).toBe(4);
+      expect(await runRow()).toMatchObject({ status: "failed", error: "empty_reply_limit" });
+      expect(await codes()).toEqual([]);
+    },
+  );
+
+  test("an approved action whose result was never recorded is not said to have changed something", async () => {
+    // Cut off between the start of the action and its result (`ranBefore`): nobody knows how it ended.
+    const loses: ToolSource = {
+      name: "loses",
+      tools: async () => [
+        {
+          name: "write_note",
+          description: "Loses the result",
+          scope: "",
+          inputSchema: { type: "object" },
+          execute: async (_input, ctx) => {
+            await ctx.db.update(schema.approvals).set({ result: null });
+            return { content: "kept" };
+          },
+        },
+      ],
+    };
+    f = await setup({
+      toolSources: [approvable({ content: "recorded" }), loses],
+      reply: (_req, n) => (n === 2 ? { chunks: [], toolUses: [call("lose it")] } : asksThenCut(n)),
+    });
+    await ask();
+    await decide("approve");
+
+    const [approval] = await f.db.select().from(schema.approvals);
+    expect(approval?.executedAt).not.toBeNull();
+    expect(approval?.result).toBeNull();
+    expect(f.provider.calls.length).toBe(5);
+    expect(await runRow()).toMatchObject({ status: "failed", error: "empty_reply_limit" });
+    expect(await codes()).toEqual([]);
+  });
+
+  test("it only wrote to people and asked them something: cut three times, it fails", async () => {
+    f = await setup({
+      askUser: true,
+      toolSources: [WRITE],
+      reply: (_req, n) =>
+        n === 1
+          ? {
+              chunks: ["Antes de anotar, preciso saber uma coisa."],
+              toolUses: [
+                {
+                  name: "ask_user",
+                  input: {
+                    why: "Há dois meses possíveis, e o mês muda a linha em que a meta é gravada.",
+                    question: "Qual mês?",
+                    choices: ["novembro", "dezembro"],
+                  },
+                },
+              ],
+            }
+          : cut([`cut ${n}`]),
+    });
+    await ask();
+    const [question] = await f.db.select().from(schema.agentQuestions);
+    await answerQuestion({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, question?.id ?? "", {
+      choice: "dezembro",
+    });
+    await drainOutbox(f.db, f.handlers);
+
+    expect((await agentMessages()).length).toBeGreaterThan(0);
+    expect(f.provider.calls.length).toBe(4);
+    expect(await runRow()).toMatchObject({ status: "failed", error: "empty_reply_limit" });
+    expect(await codes()).toEqual([]);
+  });
+
+  test.each([
+    ["refuse", "failed"],
+    ["approve", "answered"],
+  ] as const)(
+    "a colleague asked for an action (%s), then was cut three times: who asked it reads %s",
+    async (decision, status) => {
+      let colleague = 0;
+      const heard: string[] = [];
+      f = await setup({
+        askAgent: true,
+        toolSources: [approvable({ content: "recorded" })],
+        reply: (req, n) => {
+          if (systemText(req.system).includes("A private conversation between agents")) return asksThenCut(++colleague);
+          const last = JSON.stringify(req.messages.at(-1)?.content);
+          if (last.includes("your question to @infra")) heard.push(last);
+          return n === 1
+            ? { chunks: [], toolUses: [{ name: "ask_agent", input: { agent: "@infra", question: "Grava a meta?" } }] }
+            : { chunks: ["Pedi ao @infra."] };
+        },
+      });
+      await createAgent(
+        f.db,
+        f.owner.id,
+        f.org.id,
+        {
+          name: "Infra",
+          handle: "infra",
+          role: "Infrastructure",
+          instructions: "You run the servers.",
+          credentialId: f.credential.id,
+        },
+        { model: "claude-sonnet-5-5" },
+      );
+      await ask();
+      await decide(decision);
+
+      expect(colleague).toBe(4);
+      const [consultation] = await f.db.select().from(schema.agentConsultations);
+      expect(consultation?.status).toBe(status);
+      expect(heard.length).toBe(1);
+      expect(heard[0]?.includes("What it changed")).toBe(decision === "approve");
+    },
+  );
 
   /** A tool that changes something no message has shown yet, in the way each rule of the closing line reads it. */
   const changes = (
