@@ -288,8 +288,11 @@ test("effortWithin and agentOutputTokens: a model gets the effort and the output
   expect(agentOutputTokens("claude-opus-5-5")).toBe(64_000);
   expect(agentOutputTokens("claude-opus-5-5", "high")).toBe(64_000);
   expect(agentOutputTokens("claude-opus-5-5", "max")).toBe(128_000);
+  expect(agentOutputTokens("deepseek-flash")).toBe(64_000);
+  expect(agentOutputTokens("deepseek-v4-pro")).toBe(64_000);
+  expect(agentOutputTokens("deepseek-v4-pro", "max")).toBe(64_000);
   // No known limit: the old 16K, since more than a model takes is refused.
-  expect(agentOutputTokens("deepseek-v4-pro", "max")).toBe(16_000);
+  expect(agentOutputTokens("kimi-k3.1-pro", "max")).toBe(16_000);
   expect(agentOutputTokens("not-a-model")).toBe(16_000);
   // A listed row whose output limit is its whole window: a quarter of it, so the input keeps room.
   setListedModels({

@@ -417,12 +417,14 @@ export const MODEL_CATALOG: Record<string, ModelInfo> = {
   },
   // Anthropic-compatible providers, from each one's pricing page (2026-10-24). A cache write costs the
   // input rate. DeepSeek stores its peak rates (off-peak is half), so budgets err high. `deepseek-flash` is
-  // served by DeepSeek-V4.1-Flash-1017.
+  // served by DeepSeek-V4.1-Flash-1017. Both write up to 384K tokens (api-docs.deepseek.com/quick_start/pricing,
+  // read 2026-12-09).
   "deepseek-flash": {
     provider: "deepseek",
     label: "DeepSeek Flash",
     prices: { input: 300, output: 1200, cacheRead: 6, cacheWrite: 300 },
     contextWindow: 1_000_000,
+    maxOutputTokens: 393_216,
     serverSideFallback: false,
     cheap: true,
     router: true,
@@ -439,6 +441,7 @@ export const MODEL_CATALOG: Record<string, ModelInfo> = {
     label: "DeepSeek V4 Pro",
     prices: { input: 1320, output: 3960, cacheRead: 44, cacheWrite: 1320 },
     contextWindow: 1_000_000,
+    maxOutputTokens: 393_216,
     serverSideFallback: false,
     tier: "large",
   },
