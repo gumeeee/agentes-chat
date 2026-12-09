@@ -111,3 +111,13 @@ Many turn ends that sent a run back found a first reply that was already right; 
 6. **The prompt.** `finishWhatYouStart` becomes the end-of-turn check: reread the reply; a promise or something left to check is done now, a command still running is waited for, what really waits gets a `follow_up` with when, and a rule someone gave is saved now. "State only what your tools returned" adds saying where a result no call of this turn made came from (an earlier run, an accepted card, a teammate). "Never end on a list of what's missing" moves from `ASK_NUDGE` into the hand-over line, so the first turn reads it. A closed way names the other ways in (another tool or connector that reads the same data, `request_permission`). The duplicate half of the "Read whole files" line goes. A routine's record says what this run checked and what it carries over from the last one.
 
 Tests: `honesty.test.ts` (where unbacked holds, once per run, the permission prompts, a rule's refusal), `turn-end-eval.test.ts` (the controller's rules through the eval's harness), `behavior-eval.test.ts` (a `firstTurn` case fails on any turn-end nudge). Eval: 17 more cases in `bun run eval:turn-end`, and 9 `first-turn-*` cases in `bun run eval:behavior` whose `expect.firstTurn` runs the real turn-end judge and fails on any nudge. The DM "oi" grows by 165 characters.
+
+## Addendum (2026-12-09): a tool call cut off at the output limit
+
+A reply that hit its output limit while writing a tool call ended its turn as an answer: the call stayed in the history with no result, so the provider refused the next request, and a routine with no words in that reply ended as `silent` with its work undone.
+
+1. **Never run, always answered.** A call left in a reply that didn't stop to call tools gets an error result saying nothing was done, and the model goes again. This comes before the turn-end decision, so no nudge or judgment is spent on it, and cut calls don't count as progress.
+2. **Two per run** (`MAX_CUT_REPLIES`, `Transcript.cutReplies`), apart from `CONTINUE.maxPerRun`; the third ends the run with `empty_reply_limit`.
+3. **The cut wins in every adapter.** OpenAI, Gemini and OpenRouter report `max_tokens` for a cut reply even when it holds a call, as Anthropic's API does.
+
+Tests: `cut-tool-calls.test.ts`, and each adapter's own.

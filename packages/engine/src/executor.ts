@@ -886,6 +886,8 @@ export interface Transcript {
   failedTries?: number;
   /** Its CLI failed a turn before anything ran and the run tried once more (`cli_failed` retried once). */
   cliRetried?: boolean;
+  /** Replies cut off at their output limit with tool calls left, in the whole run (`MAX_CUT_REPLIES`). */
+  cutReplies?: number;
   /**
    * When the computer first had no room for this run's turn (ms), until a turn starts or it waits on something else.
    * A blip (a deploy dropping the computer for seconds, within the outage grace) keeps its place; a real outage doesn't.
@@ -1231,6 +1233,11 @@ const outageNote = (error: unknown, account: { provider?: string } | undefined, 
 /** The result of a call in a step cut by a server restart that never started. */
 const NOT_RUN_BY_RESTART =
   "Interrupted by a server restart before it ran: nothing was done. Call it again if it's still needed.";
+/** The result of a call in a reply cut off at its output limit: it may be missing part of its input, so it never runs. */
+const NOT_RUN_CUT_OFF =
+  "Not run: your reply hit its output limit and was cut off, so nothing was done. Make the call again, whole, if it's still needed.";
+/** Replies cut off with tool calls a run may try again; one more ends it. */
+const MAX_CUT_REPLIES = 2;
 /** Put before the error of a call still running when a server restart began: the restart may be what ended it. */
 const CUT_BY_RESTART =
   "A server restart began while this call ran: it may have stopped partway, after doing part of its work. Check before running it again. What it returned:";
@@ -6061,7 +6068,8 @@ async function executeRunInner(
         traceEnd = "done";
         const ownExecuted = turnPlan.kind === "model" ? result.executedCount : ownExecutedNow();
         // Its line on the way (`say_now`) is talk: never counted as progress (a nudged run must do the work).
-        const worked = result.toolCalls.filter((c) => !isSayNow(c.name)).length;
+        // A cut reply's calls never run, so they aren't either.
+        const worked = result.stopReason === "tool_use" ? result.toolCalls.filter((c) => !isSayNow(c.name)).length : 0;
         transcript.executedCalls = (transcript.executedCalls ?? 0) + worked + ownExecuted;
         callsCounted = true;
         // A turn ran: a later limit is a new wait, with its own note.
@@ -6472,7 +6480,7 @@ async function executeRunInner(
       // Notes its API kept apart (Claude's progress updates, a reasoning summary) narrate the same work.
       const worded = turnText || deltas.notes();
       const narration =
-        result.stopReason === "tool_use" && worded
+        result.toolCalls.length > 0 && worded
           ? withoutSaidNow(
               worded,
               lines.map((c) => ({ text: sayNowText((c.input as { text?: unknown }).text) })),
@@ -6716,6 +6724,23 @@ async function executeRunInner(
 
       // Final answer.
       if (result.stopReason === "refusal") return fail("model_refused");
+      // Calls left here came in a reply cut off at its output limit: none of them runs, each one is answered (a history
+      // with a call and no result is refused by the provider) and the model goes again, so the work isn't dropped.
+      if (toolUses.length > 0) {
+        transcript.messages.push({
+          role: "user",
+          content: toolUses.map((use) => ({
+            type: "tool_result" as const,
+            toolUseId: use.id,
+            content: NOT_RUN_CUT_OFF,
+            isError: true,
+          })),
+        });
+        transcript.cutReplies = (transcript.cutReplies ?? 0) + 1;
+        await saveTranscript(db, transcript);
+        if (transcript.cutReplies > MAX_CUT_REPLIES) return fail("empty_reply_limit");
+        continue;
+      }
       closing = true;
       // Long work (ADR 0121): a move its tool made in this turn is taken now, so the answer goes home as the report. A
       // work still in line parks instead of ending, and the check-ins it never read are no new input.
