@@ -2,11 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { asc, eq, schema } from "@agenteschat/db";
 import { systemText } from "@agenteschat/providers";
 import {
+  CARD_MADE_NOTE,
   chooseToolGroups,
   connectorGroups,
   createAgent,
   createFakeJudge,
-  CARD_MADE_NOTE,
   createToolGateway,
   describeCapabilities,
   drainOutbox,
@@ -535,7 +535,6 @@ test("a run whose judge lists the browser starts the agent's browser while it th
   expect(warmed).toHaveLength(1);
 });
 
-
 // plataforma-ferramentas (PLF-01 a PLF-03): the agent's own custom connector is loaded on every run, without the judge.
 const SHOP = "3c2b1a09-8877-4665-a544-332211009988";
 const OTHER = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
@@ -571,7 +570,6 @@ test("sem conector igual: no custom connection, no group kept; a non-custom app 
   expect(connectorGroups([])).toEqual([]);
 });
 
-
 // Delta 2026-12-04 c (TRF-33): where ask_choices is listed but refuses (a run that lists every tool, nobody to pick),
 // the connector's card is dropped: no note to the model, nothing marked, and the model's own ask_choices still runs.
 test("cartão do conector recusado pelo ask_choices: nada marcado, o resultado segue igual", async () => {
@@ -583,7 +581,10 @@ test("cartão do conector recusado pelo ask_choices: nada marcado, o resultado s
       {
         name: "fake",
         tools: async () => [
-          tool("shop_totals", `custom:${SHOP}:read`, { connectionId: SHOP, execute: async () => ({ content: "totais", data: { choicesCard: card } }) }),
+          tool("shop_totals", `custom:${SHOP}:read`, {
+            connectionId: SHOP,
+            execute: async () => ({ content: "totais", data: { choicesCard: card } }),
+          }),
           tool("ask_choices", "", {
             inputSchema: { type: "object" },
             execute: async () => {

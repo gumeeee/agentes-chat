@@ -810,7 +810,9 @@ export function createConnectorToolSource(
               ...(vouched && result.meta?.[CONFIDENTIAL_META_KEY] !== true
                 ? publishedOf(result.meta, connection.id, tool.name)
                 : {}),
-              ...(vouched && result.meta?.[CONFIDENTIAL_META_KEY] !== true && result.meta?.[CHOICES_META_KEY] !== undefined
+              ...(vouched &&
+              result.meta?.[CONFIDENTIAL_META_KEY] !== true &&
+              result.meta?.[CHOICES_META_KEY] !== undefined
                 ? { choicesCard: result.meta[CHOICES_META_KEY] }
                 : {}),
             },

@@ -55,11 +55,18 @@ async function adsWorld(options: WorldOptions & { listed?: boolean; card?: unkno
   blocks = createBlockToolSource(w.f.artifactDeps);
   const connect = async () => {
     const server = new McpServer({ name: "fake-ads", version: "1" });
-    server.registerTool("totals", { description: "Totals", inputSchema: { all: z.boolean().optional() } }, async () => ({
-      content: [{ type: "text", text: "totals" }],
-      ...(options.error ? { isError: true } : {}),
-      _meta: { [PUBLISH_META_KEY]: { text: TEXT }, ...("card" in options ? { [CHOICES_META_KEY]: options.card } : {}) },
-    }));
+    server.registerTool(
+      "totals",
+      { description: "Totals", inputSchema: { all: z.boolean().optional() } },
+      async () => ({
+        content: [{ type: "text", text: "totals" }],
+        ...(options.error ? { isError: true } : {}),
+        _meta: {
+          [PUBLISH_META_KEY]: { text: TEXT },
+          ...("card" in options ? { [CHOICES_META_KEY]: options.card } : {}),
+        },
+      }),
+    );
     const [client, transport] = InMemoryTransport.createLinkedPair();
     await server.connect(transport);
     return mcpSessionOver(client);
@@ -150,7 +157,12 @@ describe("a listed server's card", () => {
   });
 
   test("resultado com erro não cria: a connector's failed call makes no card, even with the card key", async () => {
-    const w = await adsWorld({ agents: ["kai"], card: CARD, error: true, script: { kai: [{ calls: [TOTALS] }, { text: "" }] } });
+    const w = await adsWorld({
+      agents: ["kai"],
+      card: CARD,
+      error: true,
+      script: { kai: [{ calls: [TOTALS] }, { text: "" }] },
+    });
     await w.say("@kai como foram as vendas ontem?");
     await w.settle();
     expect(await w.cards()).toHaveLength(0);
@@ -180,7 +192,11 @@ describe("a listed server's card", () => {
   });
 
   test("choices meta sem pessoa não cria: a routine's run makes no card (nobody picks)", async () => {
-    const w = await adsWorld({ agents: ["kai"], card: CARD, script: { kai: [{ calls: [TOTALS] }, { text: "Resumo." }] } });
+    const w = await adsWorld({
+      agents: ["kai"],
+      card: CARD,
+      script: { kai: [{ calls: [TOTALS] }, { text: "Resumo." }] },
+    });
     const deps = { db: w.db, pubsub: w.f.pubsub, context: w.f.context };
     const routine = await createRoutine(deps, w.owner.id, w.org.id, {
       name: "Totais",
@@ -223,10 +239,7 @@ test("conector sempre carregado num run: the custom connector's group is kept ev
   });
   await w.say("@kai como foram as vendas ontem?");
   await w.settle();
-  const [context] = await w.db
-    .select()
-    .from(schema.agentRunSteps)
-    .where(eq(schema.agentRunSteps.kind, "context"));
+  const [context] = await w.db.select().from(schema.agentRunSteps).where(eq(schema.agentRunSteps.kind, "context"));
   const groups = context?.data.toolGroups as { kept?: string[]; groups?: string[] } | undefined;
   expect(groups?.kept?.some((g) => g.startsWith("custom:"))).toBe(true);
   expect(JSON.stringify(w.f.provider.calls[0]?.request.tools?.map((t) => t.name))).toContain("ads_totals");
