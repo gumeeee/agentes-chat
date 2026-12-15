@@ -1344,9 +1344,9 @@ const outageNote = (error: unknown, account: { provider?: string } | undefined, 
   return bodyCode(`provider_wait_${OUTAGE_CAUSES.has(cause) ? cause : "said"}`, { provider, detail });
 };
 
-/** The result of a call the output limit cut before its input was whole (a long file written in one call). */
+/** The result of a call in a reply cut off at its output limit: it may be missing part of its input, so it never runs. */
 export const CUT_AT_OUTPUT_LIMIT =
-  "Not run: your output limit cut this call off before its input was complete, so nothing was done. Send long content in parts (write_file, then write_file with append for each next part, a few hundred lines each), and to change a file that already exists, change only the lines that change instead of writing it whole again.";
+  "Not run: your reply hit its output limit and was cut off, so nothing was done. If the call is still needed, make it again, whole. Send long content in parts (write_file, then write_file with append for each next part, a few hundred lines each), and to change a file that already exists, change only the lines that change instead of writing it whole again.";
 
 /** What a model whose reply its output limit cut is told: the reply is its words so far and the rest. */
 export const CONTINUE_AFTER_CUT =
@@ -1355,9 +1355,6 @@ export const CONTINUE_AFTER_CUT =
 /** The result of a call in a step cut by a server restart that never started. */
 const NOT_RUN_BY_RESTART =
   "Interrupted by a server restart before it ran: nothing was done. Call it again if it's still needed.";
-/** The result of a call in a reply cut off at its output limit: it may be missing part of its input, so it never runs. */
-const NOT_RUN_CUT_OFF =
-  "Not run: your reply hit its output limit and was cut off, so nothing was done. Make the call again, whole, if it's still needed; if it doesn't fit in one reply, split the work into smaller calls.";
 /** Replies cut off with tool calls a run may try again; one more ends it. */
 const MAX_CUT_REPLIES = 2;
 /** Put before the error of a call still running when a server restart began: the restart may be what ended it. */
@@ -7221,21 +7218,6 @@ async function executeRunInner(
         return stopCanceled("");
       }
       const toolUses = result.toolCalls;
-      // Cut mid-call: its input is partial, so it never runs. Left without a result, the next call is refused for the
-      // unanswered tool use, and asking again cuts it the same way: the model is told why and goes on.
-      if (result.stopReason === "max_tokens" && toolUses.length > 0 && turnPlan.kind === "model") {
-        transcript.messages.push({
-          role: "user",
-          content: toolUses.map((use) => ({
-            type: "tool_result" as const,
-            toolUseId: use.id,
-            content: CUT_AT_OUTPUT_LIMIT,
-            isError: true,
-          })),
-        });
-        await saveTranscript(db, transcript);
-        continue;
-      }
       // A reply cut at the output limit with no call in flight goes on in the next call, within the run's steps and
       // budget; its parts are posted as one reply (as several messages past what one holds). Not once it fills one
       // message, nor after a second cut in a row with no text (all thinking): neither is worth the budget it spends.
@@ -7254,7 +7236,8 @@ async function executeRunInner(
         await saveTranscript(db, transcript);
         continue;
       }
-      delete transcript.cutReply;
+      // A call cut after such a part is answered below and the run goes on: the part still waits for the rest.
+      if (result.stopReason !== "max_tokens" || toolUses.length === 0) delete transcript.cutReply;
       if (result.stopReason === "tool_use" && toolUses.length > 0 && toolScope) {
         toolsOfTurn = run.turns;
         const calls: NonNullable<Transcript["pending"]>["calls"] = [];
@@ -7483,7 +7466,7 @@ async function executeRunInner(
           content: toolUses.map((use) => ({
             type: "tool_result" as const,
             toolUseId: use.id,
-            content: NOT_RUN_CUT_OFF,
+            content: CUT_AT_OUTPUT_LIMIT,
             isError: true,
           })),
         });
@@ -7498,6 +7481,8 @@ async function executeRunInner(
             (await hasUnpostedReceipts(db, run)) ||
             (await approvedActionRan(db, run));
           if (run.background || !changed) return fail("empty_reply_limit");
+          // The part of a reply cut before these calls goes out first, as when the run fails.
+          if (postCutReply && transcript.cutReply?.trim()) await postCutReply();
           const line = noReplyLine("max_tokens");
           return closeWith(line.text, line.code, { receipts: true });
         }

@@ -118,6 +118,19 @@ describe("a tool call cut off at the output limit", () => {
     expect((first?.data as { narration?: string } | undefined)?.narration).toBe(chunks[0]);
   });
 
+  test("after a part of a reply cut with no call: the part waits, and goes out once with the rest", async () => {
+    f = await setup({
+      toolSources: [WRITE],
+      reply: (_req, n) => {
+        if (n === 1) return { chunks: ["Primeira parte, "], stopReason: "max_tokens" };
+        return n === 2 ? cut(["a"]) : { chunks: ["segunda parte."] };
+      },
+    });
+    await ask();
+    expect(ran).toEqual([]);
+    expect(await agentMessages()).toEqual(["Primeira parte, segunda parte."]);
+  });
+
   test("in a routine: the run goes on and its report is the finished work, never a silent end", async () => {
     f = await setup({
       toolSources: [LOOK],
