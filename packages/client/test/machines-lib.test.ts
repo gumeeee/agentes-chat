@@ -25,6 +25,8 @@ import {
   computerStorage,
   desktopTargetOf,
   downloadHref,
+  egressOfflineText,
+  egressViaParts,
   egressViaText,
   folderName,
   foldersOfAgent,
@@ -33,9 +35,11 @@ import {
   geminiNotShared,
   installableCli,
   installCommand,
+  isEmailVerificationCode,
   isHandheld,
   isPaused,
   isUrlWithoutCode,
+  keptSignIn,
   LOGIN_RECONNECT_MS,
   LoginReadError,
   locationText,
@@ -282,8 +286,23 @@ describe("connected computers helpers (ADR 0036)", () => {
     expect(m1()).toMatchObject({ online: true, standby: true });
     applyMachineEvent(qc, "o1", { type: "machine.status", machineId: "m1", online: true } as { type: string });
     expect(m1()).toMatchObject({ online: true, standby: false });
+    // Gone: the server says whether it is reconnecting or offline, so the list is asked again, not patched.
     applyMachineEvent(qc, "o1", { type: "machine.status", machineId: "m1", online: false } as { type: string });
-    expect(m1()?.online).toBe(false);
+    expect(m1()?.online).toBe(true);
+    expect(qc.getQueryState(list)?.isInvalidated).toBe(true);
+  });
+
+  test("gone, it never reads offline before the server says; back, its reconnecting ends at once", () => {
+    const qc = new QueryClient();
+    const list = keys.machines("o1");
+    const reconnecting = { kind: "reconnecting", since: "", eta: null, detail: null, away: true };
+    qc.setQueryData(list, [{ id: "m1", kind: "connected", online: true, lastSeenAt: null, maintenance: null }]);
+    const m1 = () => (qc.getQueryData(list) as { online: boolean; maintenance: unknown }[])[0];
+    applyMachineEvent(qc, "o1", { type: "machine.status", machineId: "m1", online: false } as { type: string });
+    expect(m1()?.online).toBe(true);
+    qc.setQueryData(list, [{ ...m1(), online: false, maintenance: reconnecting }]);
+    applyMachineEvent(qc, "o1", { type: "machine.status", machineId: "m1", online: true } as { type: string });
+    expect(m1()).toMatchObject({ online: true, maintenance: null });
   });
 
   test("put in standby after it went quiet: the list and its agents' computer read online again", () => {
@@ -295,8 +314,8 @@ describe("connected computers helpers (ADR 0036)", () => {
     const m1 = () => (qc.getQueryData(list) as { online: boolean; standby: boolean }[])[0];
     const t1 = () => (qc.getQueryData(target) as { target: { online: boolean } }).target;
     applyMachineEvent(qc, "o1", { type: "machine.status", machineId: "m1", online: false } as { type: string });
-    expect(m1()?.online).toBe(false);
-    expect(t1().online).toBe(false);
+    expect(qc.getQueryState(list)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(target)?.isInvalidated).toBe(true);
     applyMachineEvent(qc, "o1", { type: "machine.updated", machineId: "m1", standby: true } as { type: string });
     expect(m1()).toMatchObject({ online: true, standby: true });
     expect(t1().online).toBe(true);
@@ -443,7 +462,7 @@ describe("connected computers helpers (ADR 0036)", () => {
   });
 });
 
-test("an observed exit address updates live and is cleared across connection changes", () => {
+test("an observed exit address updates live, its country left to the server, and is cleared across connection changes", () => {
   const qc = new QueryClient();
   const list = keys.machines("o1");
   qc.setQueryData(list, [{ id: "m1", kind: "managed", online: true, egress: null }]);
@@ -452,7 +471,9 @@ test("an observed exit address updates live and is cleared across connection cha
   const current = () => qc.getQueryData<Machine[]>(list)?.[0]?.egress;
   const first = { ip: "8.8.8.8", country: "US", at: "2026-11-01T12:00:00Z" };
   event({ egress: first });
-  expect(current()).toEqual(first);
+  // The event can't tell whether it was seen on the route the agents take now: no flag until the list says.
+  expect(current()).toEqual({ ip: "8.8.8.8", at: first.at });
+  expect(qc.getQueryState(list)?.isInvalidated).toBe(true);
   event({ egress: { ip: "1.1.1.1", country: 42, at: first.at } });
   expect(current()).toEqual({ ip: "1.1.1.1", at: first.at });
   event({ egress: { ip: "<bad>", at: first.at } });
@@ -460,8 +481,6 @@ test("an observed exit address updates live and is cleared across connection cha
   event({ egress: null });
   expect(current()).toBeNull();
   event({ egress: first });
-  applyMachineEvent(qc, "o1", { type: "machine.status", machineId: "m1", online: false } as { type: string });
-  expect(current()).toBeNull();
   applyMachineEvent(qc, "o1", { type: "machine.status", machineId: "m1", online: true } as { type: string });
   expect(current()).toBeNull();
   qc.clear();
@@ -502,6 +521,11 @@ describe("the shared folder (ADR 0115)", () => {
     expect(openTarget(notice)).toEqual({
       to: "/org/$orgId/settings/computers/$machineId",
       params: { machineId: "m1" },
+    });
+    // The workspace's own Cloud computer: Storage, where its disk shows.
+    expect(openTarget({ ...notice, latest: { diskUse: 0.91, storage: true } } as AppNotification)).toEqual({
+      to: "/org/$orgId/settings/$section",
+      params: { section: "storage" },
     });
     // A computer without Google Chrome (ADR 0133): its own headline, and it opens that computer too.
     const noChrome = { ...notice, kind: "computer_no_chrome", latest: {} } as AppNotification;
@@ -578,6 +602,15 @@ describe("the shared folder (ADR 0115)", () => {
     // An older runner sends no code, a newer one may send one this app doesn't know: the plain line.
     for (const code of [undefined, null, "", "something_new", "toString"]) {
       expect(loginFailureLine(code)).toEqual({ key: `${add}.failed`, detail: false });
+    }
+  });
+
+  test("Claude's email verification code is told from the sign-in code, as Claude Code's login tells it", () => {
+    for (const digits of ["482913", " 482 913 ", "482-913", "1234", "1234567890"]) {
+      expect(isEmailVerificationCode(digits)).toBe(true);
+    }
+    for (const other of ["", "123", "12345678901", "c0de-from-claude#st4te", "482913#st4te", "hunter2"]) {
+      expect(isEmailVerificationCode(other)).toBe(false);
     }
   });
 
@@ -880,16 +913,48 @@ describe("one click where a tool is off (ADR 0036 §8)", () => {
   });
 });
 
-test("whose internet the workspace's computer uses: the computer and who connected it, only while it is online", () => {
+test("whose internet a borrowing computer uses: the computer in the line, who connected it on its name's tip", () => {
   const t = ((key: string, o?: Record<string, unknown>) => `${key}${o ? JSON.stringify(o) : ""}`) as never;
   const via = { machineId: "m-ana", name: "Ana's iMac", userName: "Ana" };
   expect(egressViaText(t, { kind: "managed", online: true, egressVia: via })).toBe(
-    'machines.egress.viaBy{"name":"Ana\'s iMac","person":"Ana"}',
-  );
-  expect(egressViaText(t, { kind: "managed", online: true, egressVia: { ...via, userName: null } })).toBe(
     'machines.egress.via{"name":"Ana\'s iMac"}',
   );
+  const words = ((key: string, o?: Record<string, string>) =>
+    key === "machines.egress.via" ? `Agents use the internet of ${o?.name}` : `Connected by ${o?.name}`) as never;
+  expect(egressViaParts(words, { kind: "managed", online: true, egressVia: via })).toEqual({
+    before: "Agents use the internet of ",
+    name: "Ana's iMac",
+    after: "",
+    by: "Connected by Ana",
+  });
+  expect(
+    egressViaParts(words, { kind: "managed", online: true, egressVia: { ...via, userName: null } })?.by,
+  ).toBeNull();
+  expect(egressViaParts(words, { kind: "managed", online: false, egressVia: via })).toBeNull();
   expect(egressViaText(t, { kind: "managed", online: false, egressVia: via })).toBeNull();
-  expect(egressViaText(t, { kind: "connected", online: true, egressVia: via })).toBeNull();
+  // A self-hosted server's own computer, or one marked the workspace's, borrows too (the server sends it only then).
+  expect(egressViaText(t, { kind: "host", online: true, egressVia: via })).toBe(
+    'machines.egress.via{"name":"Ana\'s iMac"}',
+  );
+  expect(egressViaParts(words, { kind: "host", online: true, egressVia: via })?.name).toBe("Ana's iMac");
+  expect(egressViaText(t, { kind: "connected", online: true, egressVia: null })).toBeNull();
+  // Lent "only" and that computer offline: the workspace's computer says its agents have no internet, and whose.
+  expect(egressOfflineText(t, { kind: "managed", egressOffline: via })).toBe(
+    'machines.egress.offline{"name":"Ana\'s iMac"}',
+  );
+  // Online, but passing nothing on: said as that, not as offline.
+  expect(egressOfflineText(t, { kind: "managed", egressOffline: { ...via, stalled: true } })).toBe(
+    'machines.egress.stalled{"name":"Ana\'s iMac"}',
+  );
+  expect(egressOfflineText(t, { kind: "managed", egressOffline: null })).toBeNull();
+  expect(egressOfflineText(t, { kind: "managed" })).toBeNull();
   expect(egressViaText(t, { kind: "managed", online: true, egressVia: null })).toBeNull();
+});
+
+test("keptSignIn: signing in again that came back as another account offers to keep it, nothing else does", () => {
+  const failed = { state: "failed", signedInAs: "bob@example.com" } as AccountLoginStatus;
+  expect(keptSignIn("acct_1", failed)).toBe("bob@example.com");
+  expect(keptSignIn(undefined, failed)).toBeNull();
+  expect(keptSignIn("acct_1", { state: "failed" } as AccountLoginStatus)).toBeNull();
+  expect(keptSignIn("acct_1", undefined)).toBeNull();
 });

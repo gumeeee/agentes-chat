@@ -28,7 +28,8 @@ afterEach(() => {
 });
 
 const ON = "O seu plano está ativo";
-const BETA = "Você chegou cedo. Que bom.";
+/** The welcome wizard's first step (ADR 0160, addendum of 2026-11-26), named after the workspace and the person. */
+const WELCOME = "Boas-vindas à Acme, Walter";
 const CONNECT = "Conecte uma IA para o seu time pensar";
 const SETTINGS = `/org/${ORG_ID}/settings/billing`;
 const OTHER_ID = "00000000-0000-4000-8000-0000000000b2";
@@ -187,11 +188,11 @@ describe("the paid moment where the return lands", () => {
   });
 
   test("as it shows, the address forgets the return: a reload or Back to it shows nothing", async () => {
-    const { router } = await open(workspace(), `${SETTINGS}?paid=1&plan=team&period=year&tab=x`);
+    const { router } = await open(workspace(), `${SETTINGS}?paid=1&plan=team&period=year&ref=x`);
     expect(moment()).toBeTruthy();
     const search = router.state.location.search as Record<string, unknown>;
     expect([search.paid, search.plan, search.period]).toEqual([undefined, undefined, undefined]);
-    expect(search.tab).toBe("x");
+    expect(search.ref).toBe("x");
   });
 
   test("a return already shown leaves nothing kept for the tab", async () => {
@@ -216,8 +217,9 @@ describe("the paid moment where the return lands", () => {
 describe("the plan card in Settings", () => {
   /** The card's rows, each as its label and its value. */
   const rows = () =>
-    [...(document.querySelector('[aria-label="Plano e cobrança"]')?.querySelectorAll(".row") ?? [])].map((r) =>
-      [r.querySelector("b")?.textContent, r.querySelector(".muted")?.textContent].join(": "),
+    // By its markup: under the paid moment's dialog the page is hidden from the roles' queries.
+    [...(document.querySelector('[aria-labelledby="settings-part-billing"]')?.querySelectorAll(".row") ?? [])].map(
+      (r) => [r.querySelector("b")?.textContent, r.querySelector(".muted")?.textContent].join(": "),
     );
   const bought = () => {
     const state = workspace();
@@ -314,7 +316,7 @@ describe("a confirmation that comes later", () => {
 });
 
 describe("with the arrival (a workspace that opens right after its onboarding)", () => {
-  test("the moment first, as a dialog, then the beta notice, then Connect an AI: one at a time", async () => {
+  test("the moment first, as a dialog, then the welcome wizard, then Connect an AI: one at a time", async () => {
     const { router } = await open(withoutAi(workspace()), `/org/${ORG_ID}?paid=1&arrival=1`);
     // Both marks leave the address together: neither brings the other back.
     expect(router.state.location.search).toEqual({});
@@ -323,17 +325,19 @@ describe("with the arrival (a workspace that opens right after its onboarding)",
     expect(card()).toBeNull();
     expect(paid.textContent).toContain("Sem limite de pessoas nem de arquivos.");
     await click(within(paid).getByRole("button", { name: /Continuar/ }));
-    const beta = screen().getByRole("dialog", { name: BETA });
+    const welcome = screen().getByRole("dialog", { name: WELCOME });
     expect(screen().getAllByRole("dialog")).toHaveLength(1);
-    await click(within(beta).getByRole("button", { name: /Continuar/ }));
+    // Next to its last step (it has no Skip), whose button goes on.
+    for (let n = 1; n < 7; n++) await click(within(welcome).getByRole("button", { name: /^Próximo/ }));
+    await click(within(screen().getByRole("dialog")).getByRole("button", { name: /^Começar/ }));
     expect(screen().getByRole("dialog", { name: CONNECT })).toBeTruthy();
     expect(screen().getAllByRole("dialog")).toHaveLength(1);
     expect(card()).toBeNull();
   });
 
-  test("still held as the notice opens: the notice alone, no moment", async () => {
+  test("still held as the wizard opens: the wizard alone, no moment", async () => {
     await open(held(withoutAi(workspace())), `/org/${ORG_ID}?paid=1&arrival=1`);
-    expect(screen().getByRole("dialog", { name: BETA })).toBeTruthy();
+    expect(screen().getByRole("dialog", { name: WELCOME })).toBeTruthy();
     expect(screen().queryByRole("dialog", { name: ON })).toBeNull();
     expect(card()).toBeNull();
   });

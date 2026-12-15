@@ -103,18 +103,40 @@ export function createFakeDevices(
   const client: ApiClient["devices"] = {
     list: async (orgId) => {
       record("devices.list", orgId);
-      return clone({ ...current(), devicesHelp: help });
+      return clone({ browsers: [], browserAgents: [], ...current(), devicesHelp: help });
+    },
+    pairBrowser: async (orgId) => {
+      record("devices.pairBrowser", orgId);
+      return {
+        id: "browser-pair",
+        server: "https://example.com",
+        code: "acbp_0123456789abcdef0123456789abcdef",
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      };
+    },
+    updateBrowser: async (orgId, id, input) => {
+      record("devices.updateBrowser", orgId, id, input);
+      const browser = current().browsers?.find((b) => b.id === id);
+      if (!browser) throw new ApiError(404, "device.not_found", "Not found");
+      Object.assign(browser, clone(input));
+    },
+    removeBrowser: async (orgId, id) => {
+      record("devices.removeBrowser", orgId, id);
+      own ??= current();
+      own.browsers = own.browsers?.filter((b) => b.id !== id);
     },
     updateComputer: async (orgId, id, input) => {
       record("devices.updateComputer", orgId, id, input);
-      const { spill, shareInternet, ...rest } = input;
+      const { spill, shareInternet, internetOnly, ...rest } = input;
       const c = computer(id);
       Object.assign(c, rest, spill ? { spill: { ...c.spill, ...spill } } : {});
       // As the server: on again picks this one, so it is the one in use while the workspace's computer goes out.
       if (shareInternet !== undefined && c.shareInternet) {
         if (shareInternet) for (const d of current().devices) if (d.shareInternet) d.shareInternet.inUse = false;
-        c.shareInternet = { on: shareInternet, inUse: shareInternet };
+        c.shareInternet = { ...c.shareInternet, on: shareInternet, inUse: shareInternet };
+        if (!shareInternet && c.shareInternet.only !== undefined) c.shareInternet.only = false;
       }
+      if (internetOnly !== undefined && c.shareInternet) c.shareInternet.only = internetOnly;
       return clone(c);
     },
     setHelp: async (orgId, on) => {

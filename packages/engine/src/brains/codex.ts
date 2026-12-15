@@ -20,6 +20,7 @@ import {
   parseBrainEvent,
   STEER_PROTOCOL,
 } from "@agenteschat/adapters";
+import { antigravityTakesEffort } from "@agenteschat/providers/plans";
 import { fetchesCli } from "../cli-fetch";
 import type { CodeSetup } from "../git/machine";
 import type { MachineCaller } from "../machine-hub";
@@ -37,7 +38,7 @@ import {
 } from "./claude-code";
 import { noteModelRefusal, skipRefusedModel, withFailureCause } from "./failure-causes";
 import { inPhase } from "./phase";
-import { computerPrompt, systemWithConversation } from "./prompt";
+import { promptFields, systemWithConversation } from "./prompt";
 import {
   askingPermissions,
   type Brain,
@@ -347,7 +348,7 @@ export class CodexBrain implements Brain {
         : {
             type: "error",
             code: "exec_disabled",
-            message: "Commands are turned off on the computer (its runner was started with --no-exec).",
+            message: "Commands are turned off on the computer (agentes.chat there was started with --no-exec).",
             retryable: true,
           };
       return;
@@ -356,7 +357,7 @@ export class CodexBrain implements Brain {
       yield {
         type: "error",
         code: "runner_outdated",
-        message: `The runner on the computer is too old for agents that think with ${name}. ${runnerUpdateWay(status)}`,
+        message: `The agentes.chat program on the computer is too old for agents that think with ${name}. ${runnerUpdateWay(status)}`,
         retryable: true,
       };
       return;
@@ -367,7 +368,7 @@ export class CodexBrain implements Brain {
       yield {
         type: "error",
         code: "runner_outdated",
-        message: `The runner on the computer is too old for agents that think with ${name} on Windows. ${runnerUpdateWay(status)}`,
+        message: `The agentes.chat program on the computer is too old for agents that think with ${name} on Windows. ${runnerUpdateWay(status)}`,
         retryable: true,
       };
       return;
@@ -419,7 +420,7 @@ export class CodexBrain implements Brain {
       yield {
         type: "error",
         code: "runner_outdated",
-        message: `The runner on the computer is too old to keep ${name} within this agent's permissions. ${runnerUpdateWay(status)}`,
+        message: `The agentes.chat program on the computer is too old to keep ${name} within this agent's permissions. ${runnerUpdateWay(status)}`,
         retryable: true,
       };
       return;
@@ -431,7 +432,7 @@ export class CodexBrain implements Brain {
       yield {
         type: "error",
         code: "runner_outdated",
-        message: `The runner on the computer is too old to keep ${name} to the right hand's tools. ${runnerUpdateWay(status)}`,
+        message: `The agentes.chat program on the computer is too old to keep ${name} to agentes.chat's tools alone. ${runnerUpdateWay(status)}`,
         retryable: true,
       };
       return;
@@ -455,10 +456,14 @@ export class CodexBrain implements Brain {
       cwd: code?.cwd || session.cwd,
       ...(turn.model ? { model: turn.model } : {}),
       system: systemWithConversation(turn, code?.prompt),
-      prompt: computerPrompt(turn, code?.start),
+      ...promptFields(status.protocol, turn, code?.start),
       mcp: { ...mcp, tools: toolNames.join(" ") },
       ...(agent ? { agent } : {}),
-      ...accountFields(status.protocol, turn),
+      // An Antigravity model that takes no effort fails its turn when sent one (`antigravityTakesEffort`).
+      ...accountFields(
+        status.protocol,
+        this.kind === "antigravity" && !antigravityTakesEffort(turn.model) ? { ...turn, effort: undefined } : turn,
+      ),
       ...contextFields(status.protocol, turn, this.kind),
       ...speedFields(status.protocol, turn),
       ...(permissions ? { permissions } : {}),
@@ -480,7 +485,7 @@ export class CodexBrain implements Brain {
         onEvent: (event) => events.push(event),
       })
       .catch((error: unknown) => {
-        state.failure = error ?? new Error("The runner failed");
+        state.failure = error ?? new Error("agentes.chat on the computer failed");
       })
       .finally(() => events.end());
 
@@ -500,7 +505,12 @@ export class CodexBrain implements Brain {
         if (event.type === "answer") text = "";
         if (event.type === "done") {
           ended = true;
-          yield { type: "done", text: event.text, session: { id: session.id } };
+          yield {
+            type: "done",
+            text: event.text,
+            session: { id: session.id },
+            ...(event.timings ? { timings: event.timings } : {}),
+          };
           continue;
         }
         if (event.type === "error") ended = true;

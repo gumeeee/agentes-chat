@@ -52,6 +52,7 @@ import {
   mySidebarView,
   NotFoundError,
   orgOverview,
+  orgSettingsFor,
   pickerEndpoint,
   pickerModels,
   publishWorkspaceMode,
@@ -60,9 +61,14 @@ import {
   resendInvitation,
   rotateCredential,
   runErrorDetail,
+  SIDEBAR_DM_SHOWS,
+  SIDEBAR_FAVORITE_LIMIT,
   SIDEBAR_ITEMS,
   SIDEBAR_PIN_LIMIT,
   SIDEBAR_PLACES,
+  SIDEBAR_SECTION_CHANNELS,
+  SIDEBAR_SECTION_LIMIT,
+  SIDEBAR_SECTION_NAME_MAX,
   SIDEBAR_SECTIONS,
   type SidebarItem,
   SPEECH_STATES,
@@ -85,7 +91,6 @@ import {
   setMyStatus,
   setShowActivity,
   setStartPage,
-  setStopReason,
   setWorkspaceApprovalsLevel,
   sidebarPlaceAllowed,
   speakerOf,
@@ -140,11 +145,11 @@ const ModelId = z.string().max(100);
 const SidebarItems = z
   .partialRecord(z.enum(SIDEBAR_ITEMS), z.enum(SIDEBAR_PLACES))
   .refine((items) => Object.entries(items).every(([item, place]) => sidebarPlaceAllowed(item as SidebarItem, place)), {
-    message: "Only approvals and threads have a count, so only they can be `auto`",
+    message: "Only the inbox and threads have a count, so only they can be `auto`",
   })
   .openapi("SidebarItems", {
     description:
-      "Where each tool at the top of the sidebar goes: `always` in the list, `more` only in the More menu, `auto` in the list while its count is above zero (approvals, proposals and threads). A tool left out keeps the app's default.",
+      "Where each tool at the top of the sidebar goes: `always` in the list, `more` only in the More menu, `auto` in the list while its count is above zero (inbox and threads). A tool left out keeps the app's default.",
   });
 
 /** What a card shows besides its number and title (`ISSUE_CARD_FIELDS`). */
@@ -297,16 +302,6 @@ const personView = (
   };
 };
 
-/**
- * Settings as this person may see them: the default budget is money, so admins only; what the agents know of the
- * workspace (`context`) only for who configures it (empty for everyone else).
- */
-const settingsFor = (s: Awaited<ReturnType<typeof getOrgSettings>>, seesCost: boolean, configures: boolean) => {
-  const { defaultAgentBudgetNanoUsd, ...rest } = s;
-  const shown = configures ? rest : { ...rest, context: "" };
-  return seesCost ? { ...shown, defaultAgentBudgetUsd: nanoUsdToUsd(defaultAgentBudgetNanoUsd) } : shown;
-};
-
 const MemberStatus = z
   .object({
     text: z.string(),
@@ -407,6 +402,7 @@ const AgentDetail = z
     audience: AgentAudience,
     audienceMode: z.enum(["everyone", "people", "owner"]),
     canTalk: z.boolean(),
+    owns: z.boolean().openapi({ description: "Whether the current person answers for it (as on the agent)." }),
     canManage: z.boolean().openapi({ description: "Whether the current person manages it (as on the agent)." }),
     canEdit: z.boolean().openapi({ description: "Whether the current person edits how it works (as on the agent)." }),
     canManageRoutines: z.boolean().openapi({ description: "Whether the current person sets up its routines." }),
@@ -428,6 +424,12 @@ const AgentDetail = z
     mediaReplies: z.boolean().openapi({
       description:
         "It may send a sticker or a GIF (ADR 0091): when someone asks for one, and after a light reply as often as the workspace's `agentMedia` allows.",
+    }),
+    voiceId: z.string().nullable().openapi({
+      description: "Its voice in calls (ADR 0298), an id of `GET /voices`; null: picked when it first joins a call.",
+    }),
+    callLook: z.enum(["calm", "natural", "expressive"]).openapi({
+      description: "How lively its face is in calls: how often it nods and glances.",
     }),
   })
   .openapi("AgentDetail");
@@ -462,14 +464,19 @@ const Run = z
       .openapi({ description: "GitHub repository it was refused (not in the agent's repositories)." }),
     accountSwitch: z
       .object({
-        from: z.object({ id: z.uuid(), name: z.string() }),
+        from: z.object({
+          id: z
+            .string()
+            .openapi({ description: "The account's id, or `own`: the computer's own sign-in, named by its computer." }),
+          name: z.string(),
+        }),
         to: z.object({ id: z.uuid(), name: z.string() }),
-        cause: z.enum(["limit", "line", "extra", "busy"]),
+        cause: z.enum(["limit", "line", "extra", "busy", "signed_out", "not_shared"]),
       })
       .nullable()
       .openapi({
         description:
-          "It went on with another account than its agent's own: the first it left, the last it moved to, and why (its plan's limit, the pause line of long work, the paid extra usage it would go into, or every run the account takes at once already thinking on it). Said in its details, never in the chat.",
+          "It went on with another account than its agent's own: the first it left, the last it moved to, and why (its plan's limit, the pause line of long work, the paid extra usage it would go into, every run the account takes at once already thinking on it, its sign-in ended, or the account not answering the person who asked). Said in its details, never in the chat.",
       }),
   })
   .openapi("Run");
@@ -696,7 +703,7 @@ export function managementRoutes(deps: AppDeps) {
       const settings = await getOrgSettings(db, actor, orgId);
       const [seesCost, viewer] = await Promise.all([canViewCost(db, actor, orgId), getMembership(db, actor, orgId)]);
       return c.json(
-        { ...settingsFor(settings, seesCost, can(viewer, "configure")), ...(await mediaAvailable(orgId)) },
+        { ...orgSettingsFor(settings, seesCost, can(viewer, "configure")), ...(await mediaAvailable(orgId)) },
         200,
       );
     },
@@ -763,7 +770,7 @@ export function managementRoutes(deps: AppDeps) {
       if (input.mode !== undefined) await publishWorkspaceMode(adapters.pubsub, orgId, settings.mode);
       const seesCost = await canViewCost(db, actor, orgId);
       // Only who configures the workspace gets here (`updateOrgSettings`).
-      return c.json({ ...settingsFor(settings, seesCost, true), ...(await mediaAvailable(orgId)) }, 200);
+      return c.json({ ...orgSettingsFor(settings, seesCost, true), ...(await mediaAvailable(orgId)) }, 200);
     },
   );
 
@@ -1080,7 +1087,7 @@ export function managementRoutes(deps: AppDeps) {
           z
             .object({ item: z.enum(SIDEBAR_ITEMS), place: z.enum(SIDEBAR_PLACES).nullable() })
             .refine(({ item, place }) => place === null || sidebarPlaceAllowed(item, place), {
-              message: "Only approvals and threads have a count, so only they can be `auto`",
+              message: "Only the inbox and threads have a count, so only they can be `auto`",
             }),
         ),
       },
@@ -1241,15 +1248,34 @@ export function managementRoutes(deps: AppDeps) {
       agentSort: z.enum(AGENT_SORTS).openapi({
         description: "How AGENTES orders each group: the workspace's order, your agents first, or working first.",
       }),
-      showAllAgents: z.boolean().openapi({
-        description: "Who manages agents also lists the ones that don't talk to them (each says who it talks to).",
-      }),
       pins: z
         .object({ agents: PinIds, channels: PinIds, people: PinIds })
         .nullable()
         .openapi({
-          description: `"Fixar no topo": agent, channel and user ids on top of their own section, at most ${SIDEBAR_PIN_LIMIT} each. \`null\` until you first pin or dismiss: the apps then pin your own agents.`,
+          description: `The pins of before Favoritos (ADR 0260): agent, channel and user ids, at most ${SIDEBAR_PIN_LIMIT} each. Read only to start \`favorites\` while it is \`null\`.`,
         }),
+      favorites: z.array(z.string().min(3).max(80)).max(SIDEBAR_FAVORITE_LIMIT).nullable().optional().openapi({
+        description:
+          "Favoritos, in order: `agent:<id>`, `channel:<id>` or `person:<user id>`. `null` until you first change it: the apps start it from `pins`, else your own agents. Left out: kept as stored.",
+      }),
+      sections: z
+        .array(
+          z.object({
+            id: z.string().min(1).max(64),
+            name: z.string().max(SIDEBAR_SECTION_NAME_MAX * 2),
+            channelIds: z.array(z.string().min(1).max(64)).max(SIDEBAR_SECTION_CHANNELS),
+          }),
+        )
+        .max(SIDEBAR_SECTION_LIMIT)
+        .nullable()
+        .optional()
+        .openapi({
+          description:
+            "Your own channel sections, in order, each with its channels in order (a channel in one at most). A section with no channel or no name is dropped. Left out: kept as stored.",
+        }),
+      dms: z.enum(SIDEBAR_DM_SHOWS).optional().openapi({
+        description: "Mensagens diretas lists everyone (`all`) or only who you talked to (`recent`). Left out: kept.",
+      }),
     })
     .openapi("SidebarView");
 
@@ -1259,7 +1285,7 @@ export function managementRoutes(deps: AppDeps) {
       path: "/organizations/{orgId}/me/sidebar/view",
       tags: ["Members"],
       security,
-      summary: "How your sidebar shows the agents, and what you pinned, in this workspace",
+      summary: "How your sidebar shows the agents, your Favoritos and your channel sections, in this workspace",
       request: { params: OrgParams },
       responses: { 200: json(z.object({ view: SidebarView })), ...errors },
     }),
@@ -1275,8 +1301,9 @@ export function managementRoutes(deps: AppDeps) {
       path: "/organizations/{orgId}/me/sidebar/view",
       tags: ["Members"],
       security,
-      summary: "Keep how your sidebar shows the agents, and what you pinned, in this workspace",
-      description: "Yours alone, on every device. Replaces the view; the tools' places and the orders stay.",
+      summary: "Keep how your sidebar shows the agents, your Favoritos and your channel sections, in this workspace",
+      description:
+        "Yours alone, on every device. Replaces the fields given; a field left out, the tools' places and the orders stay.",
       request: { params: OrgParams, body: body(z.object({ view: SidebarView })) },
       responses: { 200: json(z.object({ view: SidebarView })), ...errors },
     }),
@@ -1620,6 +1647,7 @@ export function managementRoutes(deps: AppDeps) {
                 }),
                 endpoint: Model.shape.endpoint,
                 unpriced: Model.shape.unpriced,
+                estimated: Model.shape.estimated,
               }),
             ),
             providers: z.array(
@@ -1651,6 +1679,7 @@ export function managementRoutes(deps: AppDeps) {
             ...(m.pick !== undefined ? { pick: m.pick } : {}),
             ...(m.tier ? { tier: m.tier } : {}),
             ...pickerEndpoint(id, m),
+            ...(m.estimated ? { estimated: true } : {}),
           })),
           providers: providerIds.map((id) => ({
             id,
@@ -1721,6 +1750,8 @@ export function managementRoutes(deps: AppDeps) {
           factsOnly,
           appearance: v.appearance,
           mediaReplies: v.mediaReplies,
+          voiceId: v.voiceId,
+          callLook: v.callLook,
           channels: d.channels,
           createdAt: v.createdAt.toISOString(),
           createdByUserId: seesUsage ? d.createdByUserId : null,
@@ -1910,29 +1941,6 @@ export function managementRoutes(deps: AppDeps) {
 
   app.openapi(
     createRoute({
-      method: "post",
-      path: "/organizations/{orgId}/runs/{runId}/stop-reason",
-      tags: ["Usage"],
-      security,
-      summary: "Say why you stopped an agent's task (ADR 0128): the agent reads it",
-      description:
-        "Only who stopped it, once. The notice in that conversation (`meta.notice.kind = run_stopped`) gets the reason; 404 when the task wasn't stopped by a person.",
-      request: {
-        params: OrgParams.extend({ runId: z.uuid() }),
-        body: body(z.object({ reason: z.string().min(1).max(STOP_REASON_MAX) })),
-      },
-      responses: { 200: json(z.object({ messageId: z.uuid() })), ...errors },
-    }),
-    async (c) => {
-      const { orgId, runId } = c.req.valid("param");
-      const { reason } = c.req.valid("json");
-      const out = await setStopReason({ db, pubsub: adapters.pubsub }, c.get("user").id, orgId, runId, reason);
-      return c.json(out, 200);
-    },
-  );
-
-  app.openapi(
-    createRoute({
       method: "get",
       path: "/organizations/{orgId}/task-manager/{runId}/steps",
       tags: ["Usage"],
@@ -2063,7 +2071,7 @@ export function managementRoutes(deps: AppDeps) {
               .openapi({ description: "Calls the server pays for (Jev), not in the total." }),
             byKind: z.array(
               z.object({
-                kind: z.enum(["agent", "router", "embedding", "summary", "image"]),
+                kind: z.enum(["agent", "router", "embedding", "summary", "image", "video", "voice"]),
                 calls: z.number(),
                 partialCalls: z.number(),
                 inputTokens: z.number(),

@@ -31,7 +31,7 @@ import {
 import { closeWorlds, type WorldOptions, world } from "./autonomy/harness";
 import { pairMachine } from "./machine-fixtures";
 
-// ADR 0274: a server the operator listed returns a text in its result's `_meta`, and the run posts it before its next
+// ADR 0900: a server the operator listed returns a text in its result's `_meta`, and the run posts it before its next
 // message, whatever the model writes. Fixtures only (no real model, no network): what is checked is what is stored.
 
 // The first test pays for migrating the PGlite template, past 5 s on a cold run.
@@ -293,7 +293,7 @@ describe("a listed server's text", () => {
     expect(await v.said()).toEqual([RECORD, "card"]);
   });
 
-  // ADR 0274 §3, the connector's card: its text with the card closes the reply, and the model's last words are not
+  // ADR 0900 §3, the connector's card: its text with the card closes the reply, and the model's last words are not
   // posted under it (smoke of 07/12: a line under the card, the same instant, ordered after it by its id).
   const PICK = {
     title: "O que fazer agora",

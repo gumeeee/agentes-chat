@@ -28,7 +28,7 @@ import { audienceSql } from "./audience";
 import { caches } from "./cache";
 import { summarizeGrants } from "./capabilities";
 import { isConfidential } from "./confidential";
-import { quotedLine } from "./context";
+import { quotedLine, quotesLine } from "./context";
 import { addAgentReaction, isValidReaction, normalizeReaction } from "./context/feedback";
 import { createAgentRuns, requesterOf } from "./dispatch";
 import { type DecidedBy, MENTION_NEEDED } from "./events";
@@ -37,7 +37,9 @@ import type { ModelGateway } from "./gateway";
 import { appAuthorOf } from "./integrations/author";
 import { PLATFORM_CAP } from "./limits";
 import type { MachineCaller } from "./machine-hub";
+import { wakeForRuns } from "./machine-wake";
 import { AGENT_CHIME_IN_MAX_HOP, getMessage, type Message, type ReplyRef } from "./messages";
+import { firstWord, fold, type Nameable, namesIn } from "./names-in";
 import { agentOnlyNoticeSql } from "./notices";
 import { LEAD } from "./reply-policy";
 import { isRightHand, RIGHT_HAND_AUTO, RIGHT_HAND_ROUTING_ABOUT, rightHandReaches } from "./right-hand";
@@ -801,7 +803,9 @@ export { AGENT_CHIME_IN_MAX_HOP };
  * alone with it, R3 the agent of the author's own previous exchange when the
  * message names no other person. Else nobody (`mention_needed`), stored
  * with every candidate and what failed. Nothing is retried through the outbox.
- * With no AI in the organization (`hasAi`) nothing is asked: `no_ai`.
+ * With no AI in the organization (`hasAi`) nothing is asked: `no_ai`. Past its platform AI for the month with no
+ * small model of its own, no step is asked either: those rules, and the agent the person talks with (in a thread, the
+ * last agent that spoke there), decide; else `platform_cap`.
  */
 export async function routeMessage(
   deps: RouterDeps,
@@ -941,12 +945,13 @@ export async function routeMessage(
   // never misses a key). Stored as `no_ai`, which "Responder agora" routes again once an AI is connected.
   if (waitsForPlan) return { ...(await unrouted(NO_AI, KEPT_ON_HOLD)), held: true };
   if (deps.hasAi && !(await deps.hasAi(message.orgId))) return unrouted(NO_AI);
-  // Past the workspace's platform AI for the month, its own small model still picks (the chain skips Jev).
-  if (
-    (await deps.platformCapReached?.(message.orgId)) &&
-    !(await deps.routing?.smallModel(message.orgId).catch(() => null))
-  )
-    return unrouted(PLATFORM_CAP);
+  // Past the workspace's platform AI for the month, its own small model still picks (the chain skips Jev). With none,
+  // no step reads the message, but the rules in code still answer it (a reply to an agent, the one agent here, a
+  // follow-up): they cost nothing, and the agents think on their own plans.
+  const platformCapped =
+    (await deps.platformCapReached?.(message.orgId)) === true &&
+    !(await deps.routing?.smallModel(message.orgId).catch(() => null));
+  if (platformCapped && byAgent) return unrouted(PLATFORM_CAP);
   const quietMs = byAgent ? 0 : (deps.quietMs ?? 0);
   // Decided at once, never waited on (ADR 0112): what the person adds next joins the run this starts. Only their next
   // message already here (a busy queue) decides for both.
@@ -1018,6 +1023,11 @@ export async function routeMessage(
           then 'app:' || (${messages.meta} -> 'app' ->> 'id') else ${messages.authorUserId} end`,
         mentionedAgentIds: messages.mentionedAgentIds,
         mentionedUserIds: messages.mentionedUserIds,
+        // An agent's message: the person whose message started the run that wrote it.
+        requesterId: sql<string | null>`case when ${messages.agentRunId} is not null then (
+          select tm.author_user_id from ${agentRuns} r join ${messages} tm
+            on tm.org_id = r.org_id and tm.id = r.trigger_message_id
+          where r.org_id = ${messages.orgId} and r.id = ${messages.agentRunId}) end`,
         routable,
         // Whom the router sent it to (null: it never decided on it), and whether a run it started is still at work.
         routedTo: routingDecisions.selectedAgentIds,
@@ -1180,16 +1190,16 @@ export async function routeMessage(
     !history.some((m) => m.authorAgentId && m.authorAgentId !== root.authorAgentId)
       ? root.authorAgentId
       : null;
-  // An agent's question to this person (its latest message in this conversation mentions them and asks something),
-  // recent, with nobody else speaking since: what they write next answers it, so it goes to that agent like a reply,
-  // whatever the scores. A short "pode sim" reads like an ok and would reach nobody.
+  // An agent's question to this person (its latest message in this conversation mentions them, or answers their own
+  // request, and asks something), recent, with nobody else speaking since: what they write next answers it, so it goes
+  // to that agent like a reply, whatever the scores. A short "pode sim" reads like an ok and would reach nobody.
   const conversation = [...history.filter((m) => m.threadId === message.threadId), ...(root ? [root] : [])];
   const lastOther = byAgent ? undefined : conversation.find((m) => m.authorUserId !== message.authorUserId);
   const askedAgentId =
     lastOther?.authorAgentId &&
     candidateIds.has(lastOther.authorAgentId) &&
     message.authorUserId &&
-    lastOther.mentionedUserIds.includes(message.authorUserId) &&
+    (lastOther.mentionedUserIds.includes(message.authorUserId) || lastOther.requesterId === message.authorUserId) &&
     hasQuestionMark(lastOther.body) &&
     message.createdAt.getTime() - lastOther.createdAt.getTime() <= ASKED_REPLY_WINDOW_MS
       ? lastOther.authorAgentId
@@ -1245,12 +1255,8 @@ export async function routeMessage(
         after.threadId === m.threadId &&
         after.createdAt.getTime() - m.createdAt.getTime() <= quietMs;
       if (m.routable && m.routedTo === null && !continued && !answeredBy) break;
-      // A default pick (R5) is no talk, or one bad pick would pull every later message to that agent. Nor is one a
-      // coordinator took (ADR 0093, before ADR 0137).
-      const routedTo =
-        m.routedBy === "rule:coordinator" || m.routedBy === DEFAULT_STRATEGY || m.routedBy === ALONE_STRATEGY
-          ? []
-          : m.routedTo;
+      // A default pick (R5) is no talk, or one bad pick would pull every later message to that agent.
+      const routedTo = m.routedBy === DEFAULT_STRATEGY || m.routedBy === ALONE_STRATEGY ? [] : m.routedTo;
       const routed = routedTo?.length === 1 ? routedTo.filter((id) => m.working || spoke.has(id)) : routedTo;
       const to =
         m.mentionedAgentIds.length > 0
@@ -1287,7 +1293,7 @@ export async function routeMessage(
   // reads, the message takes what it needs; the lines before it, cut like the slice's, fill the rest, newest
   // first, a line break each.
   const ownLine = {
-    body: `${isConfidential(message.meta) ? "" : quotedLine(message.meta)}${message.body}`,
+    body: `${isConfidential(message.meta) ? "" : `${quotedLine(message.meta)}${quotesLine(message.meta)}`}${message.body}`,
     names: namesOf(message).map((n) => n.label),
   };
   const runLines = run.map(lineOf);
@@ -1331,8 +1337,7 @@ export async function routeMessage(
           eq(routingDecisions.orgId, message.orgId),
           eq(routingDecisions.channelId, message.channelId),
           gt(routingDecisions.createdAt, new Date(Date.now() - 60 * 60_000)),
-          // A coordinator's default (ADR 0093, before ADR 0137) within the hour still counts.
-          sql`(${inArray(routingDecisions.strategy, [DEFAULT_STRATEGY, ALONE_STRATEGY])} or ${routingDecisions.reason} like 'coordinator; default%')`,
+          inArray(routingDecisions.strategy, [DEFAULT_STRATEGY, ALONE_STRATEGY]),
         ),
       );
     return (row?.n ?? 0) >= DEFAULT_PICKS_PER_HOUR;
@@ -1442,6 +1447,7 @@ export async function routeMessage(
   let result: RoutingResult | null = null;
   let failures: string[] = [];
   try {
+    if (platformCapped) throw new RouterSkip(PLATFORM_CAP);
     result = await deps.strategy.decide({
       orgId: message.orgId,
       channel,
@@ -1476,13 +1482,57 @@ export async function routeMessage(
   }
   // Nothing could read it: rules in code, for a person's message only.
   if (!result && !byAgent) {
+    // With no step to read it, a message with words in a conversation with an agent goes on with it: the agent the
+    // person talks with, else in a thread the last agent that spoke there. Past the month's platform AI that is all.
+    // With no step set up at all, only in the message's own conversation: the agent that just spoke there only when
+    // it wasn't answering another person (R3 trusts the author's own talk), and a thread's last agent only in a
+    // thread of their own. A step that failed instead takes the default pick below.
+    const here = recent.filter((m) => m.threadId === message.threadId);
+    const spokeHere =
+      continues && here[0]?.authorAgentId && candidateIds.has(here[0].authorAgentId) ? here[0].authorAgentId : null;
+    const threadAgent = message.threadId
+      ? (conversation.find((m) => m.authorAgentId && candidateIds.has(m.authorAgentId))?.authorAgentId ?? null)
+      : null;
+    const goesOn =
+      failures.length === 0 &&
+      !namesPerson &&
+      !peopleTalking &&
+      !options.forSomeoneElse &&
+      /[\p{L}\p{N}]/u.test(saidText)
+        ? platformCapped
+          ? (talkingWith ?? threadAgent)
+          : (repliedAgentId ??
+            lastTalkedTo ??
+            (otherPerson(here.find((m) => m.authorUserId)?.authorUserId) ? null : spokeHere) ??
+            (otherPerson(root?.authorUserId) ? null : threadAgent))
+        : null;
     const rule: { rule: Extract<DecidedBy, { step: "rule" }>["rule"]; agentId: string } | null = repliedAgentId
       ? { rule: "reply", agentId: repliedAgentId }
       : onlyAgentId
         ? { rule: "only_agent", agentId: onlyAgentId }
         : fromOwn && !namesPerson && !options.forSomeoneElse
           ? { rule: "follow_up", agentId: fromOwn }
-          : null;
+          : goesOn
+            ? { rule: "follow_up", agentId: goesOn }
+            : null;
+    // With no step at all (a workspace signed in to AI plans only), what a person says to the room still gets one
+    // agent: the channel's responsible agent, else its oldest agent, so the room is never silent and always hears the
+    // same one. Past the month's platform AI, and for an integration app's posts, only a responsible agent set for it.
+    // Not what names a person or another agent, nor a reply in another person's thread.
+    const roomAgent =
+      leadAgentId && candidateIds.has(leadAgentId)
+        ? leadAgentId
+        : platformCapped || app
+          ? undefined
+          : members[0]?.agentId;
+    const roomPick =
+      roomAgent &&
+      !namesPerson &&
+      !forPeople &&
+      !otherPerson(root?.authorUserId) &&
+      address.every((n) => n.id === roomAgent)
+        ? roomAgent
+        : null;
     if (rule) {
       result = {
         agents: [{ agentId: rule.agentId, score: 1 }],
@@ -1491,17 +1541,17 @@ export async function routeMessage(
         decidedBy: { step: "rule", rule: rule.rule },
       };
     } else if (
-      failures.length > 0 &&
+      (failures.length > 0 || roomPick) &&
       !options.forSomeoneElse &&
       !peopleTalking &&
       !isAck(0) &&
-      !(await defaultCapReached())
+      (await underDefaultCap())
     ) {
-      // A router failure is never silence (R5): the agent they talk with, else the best placed. Not when no step
-      // could even try (no key, no sign-in): that stays `mention_needed`, or every message would wake one.
-      const agentId = talkingWith ?? bestPlaced(() => 0);
+      // A router failure is never silence (R5): the agent they talk with, else the best placed. When no step could
+      // even try (no key, no sign-in), the room's agent above, under the same hour's cap.
+      const agentId = failures.length > 0 ? (talkingWith ?? bestPlaced(() => 0)) : roomPick;
       if (agentId) {
-        fallback = talkingWith ? "talk" : "best";
+        fallback = failures.length > 0 && agentId === talkingWith ? "talk" : "best";
         mayPass = true;
         result = {
           agents: [{ agentId, score: 1 }],
@@ -1513,6 +1563,7 @@ export async function routeMessage(
     }
   }
   const error = failures.length > 0 ? failures.join("; ").slice(0, 500) : null;
+  if (!result && platformCapped) return unrouted(PLATFORM_CAP);
   if (!result) {
     // Stored with every candidate, so the receipt and its reason survive a reload.
     const stored = await db
@@ -1524,6 +1575,8 @@ export async function routeMessage(
         strategy: "none",
         candidates: members.map((c) => ({ agentId: c.agentId, score: 0 })),
         selectedAgentIds: [],
+        // The rules' default pick (a failed step's, or the lead's) was past the hour's cap: what `why_no_answer` reads.
+        reason: capped ? DEFAULT_CAP : null,
         error,
       })
       .onConflictDoNothing()
@@ -1805,6 +1858,11 @@ export async function routeMessage(
     });
   });
   if (!runs) return { runs: [], skipped: "already_routed" };
+  void wakeForRuns(
+    db,
+    input.orgId,
+    runs.map((r) => r.agentId),
+  );
   const reacted = chosen.length === 0 ? await reactToSocial(decided, heldBack ? (only ?? null) : null) : undefined;
   return {
     runs,
@@ -1845,7 +1903,7 @@ export const UNDER_NEED_GATE = "under need gate";
 /** Nobody got the message: the default pick it would have had was past the hour's cap (`DEFAULT_PICKS_PER_HOUR`). */
 export const DEFAULT_CAP = "default cap";
 
-/** A default pick's `strategy` (R5). Decisions before ADR 0137 may also read `rule:coordinator` (reason `coordinator; default`). */
+/** A default pick's `strategy` (R5). */
 export const DEFAULT_STRATEGY = "rule:default";
 
 /** The pick for a person alone with two or more agents that nobody took (ADR 0137 §5); it shares the default's cap. */
@@ -1973,34 +2031,13 @@ function sliced(first: RoutingLine | null, lines: RoutingLine[], chars = ROUTER_
 /** A quote reply's `meta.replyTo`, read as text from the database. */
 const replyOf = (text: string | null): unknown => (text ? JSON.parse(text) : undefined);
 
-/** Someone a message can name: a person by first name or handle, an agent by handle or first name. */
-interface Nameable {
-  id: string;
-  /** A person's name, or an agent's `@handle`. */
-  label: string;
-  agent: boolean;
-  keys: string[];
-}
-
-/** Lower case, no accents: how names are compared with a message's words. */
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-const firstWord = (text: string) => fold(text).match(/[\p{L}\p{N}]+/u)?.[0] ?? "";
+/** A candidate as a message names it: by handle or first name. */
 const agentNameable = (c: Pick<RoutingCandidate, "agentId" | "handle" | "name">): Nameable => ({
   id: c.agentId,
   label: `@${c.handle}`,
   agent: true,
   keys: [c.handle, firstWord(c.name)],
 });
-
-/**
- * Who `body` names besides `authorId`, by @ or by name: a whole first name or handle, any case and accent
- * ("boa noite BRÚNA" names Bruna).
- */
-function namesIn(body: string, nameable: Nameable[], authorId: string | null): Nameable[] {
-  const text = fold(body);
-  const words = new Set([...(text.match(/[\p{L}\p{N}]+/gu) ?? []), ...(text.match(/[\p{L}\p{N}_-]+/gu) ?? [])]);
-  return nameable.filter((n) => n.id !== authorId && n.keys.some((k) => k.length > 1 && words.has(fold(k))));
-}
 
 /**
  * The words that join a list of names, in the app's languages with spaced words: "ada e theo", "ada and theo". Never

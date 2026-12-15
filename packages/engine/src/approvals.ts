@@ -35,6 +35,7 @@ import {
   REACH_COLUMNS,
 } from "./audience";
 import { recordAudit } from "./audit";
+import { runAuthorityById } from "./authority";
 import { approvalCardVia } from "./card-via";
 import { CONNECTOR_CATALOG } from "./connectors/catalog";
 import { toolPrefixOfConnection } from "./connectors/connections";
@@ -56,7 +57,7 @@ import { fileConversationReaderSql, taskReaderSql } from "./task-access";
 import { AHEAD_GRACE_MS, type Approval, asksByChoice, isSensitive, readsSqlOnly, routineCall } from "./tools/gateway";
 import { canonicalJson } from "./tools/json-schema";
 import { REQUEST_PERMISSION_TOOL } from "./tools/permission";
-import type { ApprovalOrigin } from "./tools/run-policy";
+import { type ApprovalOrigin, outsideWrite } from "./tools/run-policy";
 
 const {
   approvalCovers,
@@ -109,6 +110,8 @@ export interface ApprovalView {
   decidedByUserId: string | null;
   /** Decided by someone covering this person (ADR 0139): "Aprovado por Bruno, cobrindo Ana". */
   decidedForUserId: string | null;
+  /** Decided through an AI app (`/mcp`): its name, which the card shows ("through Claude Code"). */
+  decidedViaApp: string | null;
   decidedAt: string | null;
   /** Canceled because the agent asked for the same action again in a later turn: that newer request. */
   supersededById: string | null;
@@ -546,6 +549,7 @@ export const approvalView = (a: Approval, canDecide = false, routine = false): A
   createdAt: a.createdAt.toISOString(),
   decidedByUserId: a.decidedByUserId,
   decidedForUserId: a.decidedForUserId ?? null,
+  decidedViaApp: a.decidedViaApp ?? null,
   decidedAt: a.decidedAt ? a.decidedAt.toISOString() : null,
   supersededById: a.supersededById ?? null,
   reason: a.reason,
@@ -697,6 +701,40 @@ const coveredBySql = (actorId: string) => sql`(not coalesce((${approvals.approve
         then ${approvals.approvers} -> 'userIds' @> to_jsonb(${approvalCovers.fromUserId})
         else ${approvals.ownerUserId} is not distinct from ${approvalCovers.fromUserId} end)))`;
 
+/**
+ * `notifiedIds` as SQL over `approvals`: whether it was asked of `actorId`, as its inbox item, push and email were (ADR
+ * 0084 addendum of 2026-12-07). What "waits on you" reads: an admin may decide any approval (`decidableBySql`) but is
+ * asked one only when nobody answers for its agent, so someone else's agent never waits on them. Access for good too
+ * (addendum of 2026-12-14): its agent's owner is asked when they may give it.
+ */
+export const askedOfSql = (actorId: string) => {
+  const actor = sql`${actorId}::text`;
+  // Holds its `decidingKeys`: the admins, asked when nobody else is.
+  const holds = (who: SQL) => sql`(case when ${approvals.tool} = ${REQUEST_PERMISSION_TOOL}
+      then exists (select 1 from ${agents} pa where pa.id = ${approvals.agentId} and pa.org_id = ${approvals.orgId}
+          and ${managesAgentSql("pa", who)})
+        and (coalesce(${approvals.params} ->> 'permission', '') not like ${`${BROWSER_PROFILE_PREFIX}%`}
+          or ${maySql(approvals.orgId, who, "manage_connectors")})
+    else ${maySql(approvals.orgId, who, "approve_actions")} end)`;
+  // Asked before the admins: the people it names, else its agent's owner (or its owner role's holders), for access
+  // for good only one who may give it; never the person whose request it was, unless they decide by role.
+  const first = (who: SQL) => sql`((case
+      when jsonb_array_length(coalesce(${approvals.approvers} -> 'userIds', '[]'::jsonb)) > 0
+        then ${approvals.approvers} -> 'userIds' @> to_jsonb(${who})
+      when ${approvals.tool} = ${REQUEST_PERMISSION_TOOL}
+        then coalesce(${ownsAgentSql("approvals", who)}, false) and ${holds(who)}
+      else coalesce(${ownsAgentSql("approvals", who)}, false) end)
+    and (coalesce(${approvals.approvers} ->> 'requestedBy', '') <> ${who}
+      or coalesce((${approvals.approvers} ->> 'requesterDecides')::boolean, false) or ${holds(who)}))`;
+  return sql`((case
+    when coalesce((${approvals.approvers} ->> 'required')::boolean, false)
+      then ${approvals.approvers} -> 'userIds' @> to_jsonb(${actor})
+    when exists (select 1 from organization_members am join ${users} on ${users.id} = am.user_id
+        where am.org_id = ${approvals.orgId} and ${accountInUse} and ${first(sql`am.user_id`)})
+      then ${first(actor)}
+    else ${holds(actor)} end) or ${coveredBySql(actorId)})`;
+};
+
 type Coverable = Pick<Approval, "ownerUserId" | "tool"> &
   Partial<Pick<Approval, "approvers" | "params" | "requestedByUserId" | "highRisk">>;
 
@@ -730,9 +768,10 @@ type Askable = Pick<Approval, "orgId" | "ownerUserId"> &
 
 /**
  * The people asked to decide (the card's badge, the live Aprovações list): whoever holds its `decidingKeys` (ADR 0085)
- * and the agent's owner (`adminsDecide` aside); for one asked with `request_approval`, the people it names instead,
- * without the person whose request it was unless they approve by role (ADR 0126). Nobody left: the admins. One that
- * `required` its people: only them. `notified`: who is told (inbox, push, email), `notifiedIds`.
+ * and the agent's owner (for `adminsDecide`, only one who holds them too); for one asked with `request_approval`, the
+ * people it names instead, without the person whose request it was unless they approve by role (ADR 0126). Nobody
+ * left: the admins. One that `required` its people: only them. `notified`: who is told (inbox, push, email),
+ * `notifiedIds`.
  */
 export async function approverIds(db: Database, approval: Askable, notified = false) {
   const keys = decidingKeys({ tool: approval.tool ?? "", params: approval.params ?? {} });
@@ -756,9 +795,11 @@ export async function approverIds(db: Database, approval: Askable, notified = fa
   const named = approval.approvers;
   if (named?.required) return named.userIds.filter((id) => member.has(id));
   // Its owner, or whoever holds its owner role now (ADR 0085, addendum of 2026-11-21): a role is asked as a person is.
-  const owners = adminsDecide({ tool: approval.tool ?? "" })
-    ? []
-    : (await agentOwnerIds(db, approval.orgId, ownerOfApproval(approval))).filter((id) => member.has(id));
+  // Access for good is theirs only when they may give it on the agent's page (ADR 0084 addendum of 2026-12-14).
+  const forGood = adminsDecide({ tool: approval.tool ?? "" });
+  const owners = (await agentOwnerIds(db, approval.orgId, ownerOfApproval(approval))).filter(
+    (id) => member.has(id) && (!forGood || admins.includes(id)),
+  );
   const ids = new Set(
     named?.userIds.length
       ? named.userIds.filter((id) => member.has(id))
@@ -780,8 +821,8 @@ export async function approverIds(db: Database, approval: Askable, notified = fa
 /**
  * Who is told an approval waits (inbox, its sound, push, email): the agent's responsável alone when it has one (and
  * whoever covers them), or everyone holding its owner role, as its picker promises; the admins only for an agent with
- * neither. Admins still find it in
- * Aprovações and may decide it, silently.
+ * neither. Access for good the same, when the responsável may give it on the agent's page; else whoever may. Admins
+ * still find it in Aprovações and may decide it, silently.
  */
 export const notifiedIds = (db: Database, approval: Askable) => approverIds(db, approval, true);
 
@@ -1041,8 +1082,19 @@ export async function decideApproval(
   actorId: string,
   orgId: string,
   approvalId: string,
-  /** `via`: the card message it was decided from (the audit's "via", `approvalCardVia`). */
-  input: { decision: "approve" | "refuse"; reason?: string; always?: boolean; via?: string },
+  /**
+   * `via`: the card message it was decided from (the audit's "via", `approvalCardVia`). `surface`: the outside chat
+   * surface it was decided on (ADR 0226), kept in the audit beside the decision. `app`: the AI app it was decided
+   * through (`/mcp`), kept on the row for its card.
+   */
+  input: {
+    decision: "approve" | "refuse";
+    reason?: string;
+    always?: boolean;
+    via?: string;
+    surface?: string;
+    app?: string;
+  },
 ): Promise<ApprovalView> {
   const { db } = deps;
   const at = deps.now?.() ?? new Date();
@@ -1091,6 +1143,7 @@ export async function decideApproval(
               status: input.decision === "approve" ? "approved" : "refused",
               decidedByUserId: actorId,
               decidedForUserId: forUserId,
+              decidedViaApp: input.app ?? null,
               decidedAt: at,
               reason: input.reason?.trim().slice(0, APPROVAL_REASON_MAX) || null,
             },
@@ -1130,7 +1183,7 @@ export async function decideApproval(
       }
     }
     if (updated?.status === "refused") await settleAheadRoutine(tx, updated);
-    if (updated) await auditDecision(tx, updated, expired ? null : actorId, always, via);
+    if (updated) await auditDecision(tx, updated, expired ? null : actorId, always, via, input.surface);
     // Not approved: what the agent asked after it on its card no longer waits for it. An approved one wakes them once
     // its run has done it (`approval-order.ts`).
     if (updated && updated.status !== "approved") await wakeLine(tx, [updated]);
@@ -1156,7 +1209,14 @@ export async function decideApprovals(
   deps: { db: Database; pubsub: PubSub; now?: () => Date; memory?: MemoryJudging },
   actorId: string,
   orgId: string,
-  input: { ids: string[]; decision: "approve" | "refuse"; reason?: string; via?: string; only?: "routine" },
+  input: {
+    ids: string[];
+    decision: "approve" | "refuse";
+    reason?: string;
+    via?: string;
+    only?: "routine";
+    app?: string;
+  },
 ): Promise<{ approvals: ApprovalView[]; skipped: string[] }> {
   const { db } = deps;
   const at = deps.now?.() ?? new Date();
@@ -1198,6 +1258,7 @@ export async function decideApprovals(
                 status: input.decision === "approve" ? "approved" : "refused",
                 decidedByUserId: actorId,
                 decidedForUserId: forUserOf(row),
+                decidedViaApp: input.app ?? null,
                 decidedAt: at,
                 reason: input.reason?.trim().slice(0, APPROVAL_REASON_MAX) || null,
               },
@@ -1310,7 +1371,8 @@ const RELEASED = {
  * The agents' or a connection's tools changed so that requests still waiting would no longer ask (an agent set to
  * "Nunca perguntar", a tool moved off "Pede sua aprovação"): each is canceled, nothing is done, and its run wakes and
  * reads that it may call it again, now without a card. Never auto-approved: the agent redoes the call as things are
- * now. `agentIds`: runs' requests of those agents, if they now never ask, except a tool whose job is asking.
+ * now. `agentIds`: runs' requests of those agents, if they now never ask, except a tool whose job is asking and a
+ * write outside text asked for (`outsideWrite`: refused at "never", so the card stays).
  * `connectionId`: a person's runs' requests of those tools (`tools`, under the connection's `prefix`) whose agent asks
  * only for what is marked to ask, except one sensitive by its name.
  */
@@ -1343,13 +1405,18 @@ export async function releaseUnasked(
               ),
         ),
       );
-    const free = waiting
-      .map((r) => r.approval)
-      .filter((a) => {
-        const tool = { name: a.tool, scope: a.scope, connectionId: a.connectionId };
-        return byAgent ? !asksByChoice(tool) : !isSensitive({ ...tool, sensitive: false });
-      })
-      .map((a) => a.id);
+    const free: string[] = [];
+    for (const { approval: a } of waiting) {
+      const tool = { name: a.tool, scope: a.scope, connectionId: a.connectionId };
+      if (!byAgent) {
+        if (!isSensitive({ ...tool, sensitive: false })) free.push(a.id);
+        continue;
+      }
+      // A write outside text asked for is refused at "never" (`outsideWrite`), not run: a person's yes on this card
+      // is still the only way it runs, so it stays.
+      if (asksByChoice(tool) || (a.runId && outsideWrite(await runAuthorityById(tx, orgId, a.runId), tool))) continue;
+      free.push(a.id);
+    }
     if (free.length === 0) return [];
     const canceled = await tx
       .update(approvals)
@@ -1392,6 +1459,7 @@ async function auditDecision(
   personId: string | null,
   always: (RememberedKind & { connectionId: string | null }) | null = null,
   via: string | null = null,
+  surface: string | null = null,
 ) {
   const [c] = row.connectionId
     ? await tx
@@ -1418,6 +1486,8 @@ async function auditDecision(
       ...(row.reason ? { reason: row.reason } : {}),
       ...(always ? { always } : {}),
       ...(via ? { via } : {}),
+      ...(surface ? { surface } : {}),
+      ...(row.decidedViaApp ? { app: row.decidedViaApp } : {}),
       ...(c?.ownerUserId ? { label: auditLabel(c), personalOf: c.ownerUserId } : {}),
     },
     runId: row.runId,
@@ -1719,8 +1789,16 @@ export async function listApprovals(
   db: Database,
   actorId: string,
   orgId: string,
-  options: { status?: "pending" | "decided"; agentId?: string; messageId?: string; limit?: number } = {},
+  options: {
+    status?: "pending" | "decided";
+    agentId?: string;
+    messageId?: string;
+    limit?: number;
+    /** Only these (the cards of a page of messages); each with its trail, as `getApproval` gives one. */
+    ids?: string[];
+  } = {},
 ): Promise<ApprovalView[]> {
+  if (options.ids?.length === 0) return [];
   const membership = await requirePermission(db, actorId, orgId, "read");
   const admin = can(membership, "approve_actions");
   const rows = await db
@@ -1736,6 +1814,7 @@ export async function listApprovals(
             : undefined,
         options.agentId ? eq(approvals.agentId, options.agentId) : undefined,
         options.messageId ? eq(approvals.messageId, options.messageId) : undefined,
+        options.ids ? inArray(approvals.id, options.ids) : undefined,
         admin ? undefined : seenBy(db, orgId, actorId),
         personalSeenBy(db, orgId, actorId),
       ),
@@ -1747,7 +1826,7 @@ export async function listApprovals(
     db,
     rows,
     (r) => decides(r, actorId, membership, asking.get(r.agentId) ?? null) || coveredFor(r, actorId, covers) !== null,
-    false,
+    options.ids !== undefined,
     actorId,
   );
 }

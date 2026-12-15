@@ -1,4 +1,5 @@
 import { type SQL, sql } from "@agenteschat/db";
+import { isMediaFileSql, oneFileOf } from "./live/media";
 import type { AgentRun } from "./runs";
 
 /**
@@ -16,9 +17,17 @@ export const inChannelRun = (r: SQL) =>
  * thread under that message (`agent_runs.reply_in_thread`, ADR 0214): asked in a regular channel's main timeline
  * while the channel replies in threads. Read once, when the run is created.
  */
-export const repliesInThreadSql = (channelId: string, threadId: string | null) =>
-  sql<boolean>`(${threadId}::uuid is null and exists (select 1 from channels rc where rc.id = ${channelId}::uuid
-    and rc.kind = 'channel' and rc.reply_in_threads))`;
+export const repliesInThreadSql = (
+  channelId: string,
+  threadId: string | null,
+  meta?: Record<string, unknown> | null,
+) => {
+  // A message of one picture, video, PDF or page has no thread under it, its comments being its talk: it is answered
+  // in the channel (ADR 0199, addendum of 2026-12-14).
+  const file = threadId ? null : oneFileOf(meta);
+  return sql<boolean>`(${threadId}::uuid is null and exists (select 1 from channels rc where rc.id = ${channelId}::uuid
+    and rc.kind = 'channel' and rc.reply_in_threads)${file ? sql` and not ${isMediaFileSql(file)}` : sql``})`;
+};
 
 /**
  * Where a run that goes on from `from` answers, `message` being its trigger (the place rule, ADR 0214: Continuar, a
@@ -37,11 +46,12 @@ export const placeAfter = (
 /**
  * SQL: `userId` asked the run `r`: they wrote the message its conversation started from (`thread_root_id`). For a run
  * that answers in the channel itself that is its trigger; for one that answers under a message of the main timeline
- * (ADR 0214) it is that message, however the run went on from it.
+ * (ADR 0214) it is that message, however the run went on from it. Under the agent's own first message (ADR 0261) it is
+ * who asked for that turn, kept on the message.
  */
 export const askedBy = (r: SQL, userId: string | null) =>
   sql`exists (select 1 from messages ja where ja.org_id = ${r}.org_id and ja.id = ${r}.thread_root_id
-    and ja.author_user_id = ${userId})`;
+    and coalesce(ja.author_user_id, ja.meta->'turnThread'->>'askedBy') = ${userId})`;
 
 /** Where a message reaches an agent's runs from (`joinsRun`). */
 export type Arrival =

@@ -1,6 +1,5 @@
 import type { AgentAction, Message } from "@agenteschat/client";
 import { ApiError, useApi } from "@agenteschat/client";
-import { actionCardOf } from "@agenteschat/client/lib/action-cards";
 import {
   actionErrorKey,
   hookToCopy,
@@ -13,9 +12,9 @@ import {
 } from "@agenteschat/client/lib/actions";
 import { managesRoutinesOf } from "@agenteschat/client/lib/audience";
 import { relativeTime, toYmd } from "@agenteschat/client/lib/format";
-import { handedTasksOf } from "@agenteschat/client/lib/issues";
 import { can } from "@agenteschat/client/lib/permissions";
 import { isRightHand } from "@agenteschat/client/lib/right-hand";
+import { shownReceipts } from "@agenteschat/client/lib/shown-receipts";
 import { cx, HOVERLESS, Icon, type IconName, Popover, useMatchMedia } from "@agenteschat/ui";
 import { Link } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
@@ -29,6 +28,7 @@ import { copyText } from "@/lib/context-menu";
 import { inPlaceClick } from "@/lib/navigate";
 import { fromApiRule, ruleSentence } from "@/lib/recurrence";
 import { useToast } from "@/lib/toast";
+import { ReceiptChange } from "./ChangeLine";
 import { DetailsLink } from "./details-link";
 import { useOrg } from "./org-context";
 import "./agent-actions.css";
@@ -41,18 +41,7 @@ import "./agent-actions.css";
  * fixed or removed. One undone elsewhere stays as history: struck through, "Desfeito por …".
  */
 export function AgentActionReceipts({ message }: { message: Message }) {
-  // The right hand's settings card says what was applied and has its own Desfazer (ADR 0137).
-  const cardKind = actionCardOf(message.meta)?.kind;
-  const onCard = cardKind === "settings_proposal";
-  // A task the right hand handed on is its chip (`HandedTaskChips`): its agent is at work on it already.
-  const handed = new Set(handedTasksOf(message.meta).map((h) => h.issueId));
-  const list = (message.actions ?? []).filter(
-    (a) =>
-      !(onCard && a.kind === "agent.settings_changed") &&
-      // A workspace change's card says what was applied and has its own Desfazer, as a settings card does.
-      !(cardKind === "workspace_action" && a.kind === "workspace.changed") &&
-      !(a.kind === "issue.created" && handed.has(a.target.id)),
-  );
+  const list = shownReceipts(message);
   if (message.author.type !== "agent" || list.length === 0) return null;
   return <Receipts message={message} list={list} />;
 }
@@ -123,7 +112,7 @@ function Receipts({ message, list }: { message: Message; list: AgentAction[] }) 
   const first = list.reduce((min, a) => (a.createdAt < min ? a.createdAt : min), list[0]?.createdAt ?? "");
   return (
     // biome-ignore lint/a11y/useSemanticElements: a labelled group inside a message, not a fieldset
-    <div className="ag-rcg" role="group" aria-label={label}>
+    <div className="ag-rcg ac-msgcard" role="group" aria-label={label}>
       <div className="ag-rcg__hd">
         <span>
           <b>{t("agentActions.changes", { count: list.length })}</b> · {relativeTime(t, i18n.language, first)}
@@ -194,7 +183,7 @@ function Receipt({
     </span>
   );
   return (
-    <div className={cx(single ? "ag-rc" : "ag-rcg__it", struck && "is-undone")}>
+    <div className={cx(single ? "ag-rc ac-msgcard" : "ag-rcg__it", struck && "is-undone")}>
       {single ? (
         <span className="ag-rc__ic" aria-hidden="true">
           <Icon name={iconOf(row)} size={16} />
@@ -247,6 +236,7 @@ function Receipt({
           </span>
         ))}
         {!row.refs && <CopyHookButton action={a} />}
+        {!row.refs && <ReceiptChange action={a} />}
       </span>
     </div>
   );

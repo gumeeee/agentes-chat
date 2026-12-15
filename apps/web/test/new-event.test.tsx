@@ -155,7 +155,9 @@ describe("Calendário > Novo evento", () => {
     "week navigation and Novo evento",
     async () => {
       await go("calendar");
-      const label = () => document.querySelector(".ac-pagehead__meta")?.textContent;
+      await click(screen().getByRole("radio", { name: "Semana" }));
+      await settle(4);
+      const label = () => document.querySelector(".cal-period")?.textContent;
       // The week grid only: Próximos lists this week's daily until it ends, whatever week is shown.
       const daily = () =>
         within(screen().getByRole("region", { name: "Grade do calendário" })).queryByRole("button", {
@@ -171,7 +173,10 @@ describe("Calendário > Novo evento", () => {
       await settle(4);
       expect(label()).toBe(now);
 
-      await click(screen().getByRole("button", { name: "Novo evento" }));
+      await key(screen().getByRole("button", { name: "Criar" }), "Enter");
+      await settle(3);
+      await click(screen().getByRole("menuitem", { name: /Novo evento/ }));
+      await settle(4);
       const dialog = screen().getByRole("dialog", { name: "Novo evento" });
       await type(within(dialog).getByLabelText("Título"), "Planejamento da sprint");
       // Our time select: type and confirm with Enter (no native time input).
@@ -195,13 +200,8 @@ describe("Calendário > Novo evento", () => {
       await click(within(picker).getByRole("button", { name: dayName }));
       await settle(2);
       expect(picker.isConnected).toBe(false);
-      // Participants: what agents taking part get is the label's ⓘ, which also describes the search.
-      const about = within(dialog).getByRole("button", { name: "Sobre Participantes" });
-      const hint = document.getElementById(about.getAttribute("aria-describedby") ?? "");
-      expect(hint?.textContent).toBe("Agentes participantes recebem a pauta e podem preparar um resumo antes.");
-      expect(
-        within(dialog).getByRole("searchbox", { name: "Buscar pessoas e agentes" }).getAttribute("aria-describedby"),
-      ).toBe(hint?.id ?? null);
+      // Participants: the label alone, no ⓘ explaining what agents do with an event.
+      expect(within(dialog).queryByRole("button", { name: "Sobre Participantes" })).toBeNull();
       // Picked ones become tokens above the search.
       await click(within(dialog).getByRole("checkbox", { name: /Ada/ }));
       expect(within(dialog).getByRole("button", { name: "Remover Ada" })).toBeTruthy();
@@ -270,7 +270,7 @@ describe("Calendário > arrastar para criar", () => {
   test.skipIf(!process.env.RUN_NEW_EVENT)(
     "a drag on an empty column opens Novo evento with that slot",
     async () => {
-      await go("calendar");
+      await go("calendar?view=week");
       const col = document.querySelector(`[data-day="${toYmd(new Date())}"]`) as HTMLElement;
       await act(async () => fireEvent.pointerDown(col, { clientX: 5, clientY: 14 * 44, button: 0 }));
       await act(async () => fireEvent.pointerMove(window, { clientX: 5, clientY: 15 * 44 }));
