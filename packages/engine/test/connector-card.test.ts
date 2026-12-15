@@ -148,6 +148,21 @@ describe("a listed server's card", () => {
     expect(await w.cards()).toHaveLength(1);
   });
 
+  test("dois resultados com cartão no mesmo run: only the first connector card is made, the second is dropped", async () => {
+    const again = { name: "ads_totals", input: { all: true } };
+    const w = await adsWorld({
+      agents: ["kai"],
+      card: CARD,
+      script: { kai: [{ calls: [TOTALS] }, { calls: [again] }, { text: "" }] },
+    });
+    await w.say("@kai como foram as vendas ontem?");
+    await w.settle();
+    // Both calls ran: what is dropped is the second card, not the second call.
+    const steps = await w.db.select().from(schema.agentRunSteps).where(eq(schema.agentRunSteps.kind, "tool_result"));
+    expect(steps.filter((s) => (s.data as { name?: string }).name === "ads_totals")).toHaveLength(2);
+    expect(await w.cards()).toHaveLength(1);
+  });
+
   test("sem chave, dois ask_choices do modelo seguem como hoje: two cards, nothing blocked", async () => {
     const ask = { calls: [{ name: "ask_choices", input: CARD }] };
     const w = await adsWorld({ agents: ["kai"], script: { kai: [ask, { calls: [TOTALS] }, ask, { text: "" }] } });
