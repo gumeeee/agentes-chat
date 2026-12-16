@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { eq, schema } from "@agenteschat/db";
-import { type ModelRequest, systemText } from "@agenteschat/providers";
+import { type ModelRequest, ProviderError, systemText } from "@agenteschat/providers";
 import {
   answerQuestion,
+  continueRun,
   createAgent,
   decideApprovals,
   drainOutbox,
@@ -486,5 +487,125 @@ describe("a tool call cut off at the output limit", () => {
     const [routineRun] = await f.db.select().from(schema.routineRuns);
     expect(routineRun).toMatchObject({ status: "failed", code: "empty_reply_limit" });
     expect(await agentMessages()).toEqual([]);
+  });
+});
+
+/** A reply cut with words only goes on in the next call, on the same two tries as a cut tool call. */
+describe("a reply cut off at the output limit with text only", () => {
+  const part = (n: number) => ({ chunks: [`Parte ${n}. `], stopReason: "max_tokens" as const });
+  /** What people read: each message, and whether its line offers Continuar. */
+  const read = async () =>
+    (await f.db.select().from(schema.messages).orderBy(schema.messages.createdAt))
+      .filter((m) => m.authorType === "agent")
+      .map((m) => ({ body: m.body, code: m.meta.bodyCode ?? null, goesOn: Boolean(m.meta.stepLimit) }));
+  const OUT_OF_ROOM = { body: "I ran out of steps before finishing.", code: "step_limit", goesOn: true };
+  /** A model that never ends its reply: stopped here, or the red run would take its 200 steps. */
+  const endless = (n: number) => {
+    if (n > 12) throw new Error("still going on");
+    return part(n);
+  };
+
+  test.each([
+    ["short parts", ""],
+    ["parts of 5,000 characters", "x".repeat(5_000)],
+  ])("always cut (%s): three calls, its words once, and a line saying it isn't finished", async (_size, fill) => {
+    f = await setup({
+      reply: (_req, n) => (n > 12 ? { chunks: ["Fim."] } : { ...part(n), chunks: [`Parte ${n}. ${fill}`] }),
+    });
+    await ask();
+    expect(f.provider.calls.length).toBe(3);
+    expect(await read()).toEqual([
+      { body: `Parte 1. ${fill}Parte 2. ${fill}Parte 3. ${fill}`.trim(), code: null, goesOn: false },
+      OUT_OF_ROOM,
+    ]);
+    expect(await runRow()).toMatchObject({ status: "done", error: null });
+  });
+
+  test.each([
+    [1, "Parte 1. Fim."],
+    [2, "Parte 1. Parte 2. Fim."],
+  ])("cut %i time(s), then finished: the whole reply, in one message, with no such line", async (cuts, whole) => {
+    f = await setup({ reply: (_req, n) => (n <= cuts ? part(n) : { chunks: ["Fim."] }) });
+    await ask();
+    expect(f.provider.calls.length).toBe(cuts + 1);
+    expect(await read()).toEqual([{ body: whole, code: null, goesOn: false }]);
+    expect((await runRow()).status).toBe("done");
+  });
+
+  test("the count outlives the job: picked up again from the database, it gets no new tries", async () => {
+    f = await setup({
+      reply: (_req, n) => (n === 3 ? new ProviderError("overloaded", true, 529) : endless(n)),
+    });
+    await ask();
+    expect((await runRow()).status).toBe("running"); // waiting for its next job
+    await f.db
+      .update(schema.outbox)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(eq(schema.outbox.kind, "agent_run.execute"));
+    await drainOutbox(f.db, f.handlers);
+    // Parts 1 and 2, the call that failed, and the last try, in the next job.
+    expect(f.provider.calls.length).toBe(4);
+    expect(await read()).toEqual([{ body: "Parte 1. Parte 2. Parte 4.", code: null, goesOn: false }, OUT_OF_ROOM]);
+  });
+
+  test("the tries are shared with cut tool calls: two of those, then text cut, ends it", async () => {
+    f = await setup({ toolSources: [WRITE], reply: (_req, n) => (n <= 2 ? cut([`cut ${n}`]) : endless(n)) });
+    await ask();
+    expect(f.provider.calls.length).toBe(3);
+    expect(ran).toEqual([]);
+    expect(await read()).toEqual([{ body: "Parte 3.", code: null, goesOn: false }, OUT_OF_ROOM]);
+  });
+
+  test("text, a tool call, text, all cut: the parts go out once, joined", async () => {
+    f = await setup({ toolSources: [WRITE], reply: (_req, n) => (n === 2 ? cut(["a"]) : endless(n)) });
+    await ask();
+    expect(f.provider.calls.length).toBe(3);
+    expect(ran).toEqual([]);
+    expect(await read()).toEqual([{ body: "Parte 1. Parte 3.", code: null, goesOn: false }, OUT_OF_ROOM]);
+  });
+
+  test("text cut twice, then a tool call cut: what it wrote goes out, and the run fails as out of output room", async () => {
+    f = await setup({ toolSources: [WRITE], reply: (_req, n) => (n <= 2 ? part(n) : cut([`cut ${n}`])) });
+    await ask();
+    expect(f.provider.calls.length).toBe(3);
+    expect(ran).toEqual([]);
+    expect((await read())[0]).toEqual({ body: "Parte 1. Parte 2.", code: null, goesOn: false });
+    expect(await runRow()).toMatchObject({ status: "failed", error: "empty_reply_limit" });
+  });
+
+  test("in a routine: it fails as out of output room, keeps what it wrote, and posts nothing", async () => {
+    f = await setup({ reply: (_req, n) => endless(n) });
+    const routine = await channelRoutine(f);
+    await runRoutineNow(routineDeps(f), f.owner.id, f.org.id, routine.id);
+    await drainOutbox(f.db, f.handlers);
+    expect(f.provider.calls.length).toBe(3);
+    const [routineRun] = await f.db.select().from(schema.routineRuns);
+    expect(routineRun).toMatchObject({ status: "failed", code: "empty_reply_limit" });
+    expect(JSON.stringify(routineRun)).toContain("Parte 1. Parte 2. Parte 3.");
+    expect(await agentMessages()).toEqual([]);
+  });
+
+  test("in a routine, text cut and then tool calls cut: it posts nothing either", async () => {
+    f = await setup({
+      toolSources: [LOOK],
+      reply: (_req, n) => (n === 1 ? part(n) : cut([`cut ${n}`], [], "search_context")),
+    });
+    const routine = await channelRoutine(f);
+    await runRoutineNow(routineDeps(f), f.owner.id, f.org.id, routine.id);
+    await drainOutbox(f.db, f.handlers);
+    expect(f.provider.calls.length).toBe(3);
+    const [routineRun] = await f.db.select().from(schema.routineRuns);
+    expect(routineRun).toMatchObject({ status: "failed", code: "empty_reply_limit" });
+    expect(await agentMessages()).toEqual([]);
+  });
+
+  test("Continuar under the line goes on from its words, with tries of its own", async () => {
+    f = await setup({ reply: (_req, n) => (n <= 4 ? part(n) : { chunks: ["Fim."] }) });
+    await ask();
+    await continueRun({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, (await runRow()).id);
+    await drainOutbox(f.db, f.handlers);
+    expect(JSON.stringify(request(3).messages)).toContain("Parte 3. ");
+    expect(f.provider.calls.length).toBe(5);
+    expect((await read()).at(-1)).toEqual({ body: "Parte 4. Fim.", code: null, goesOn: false });
   });
 });

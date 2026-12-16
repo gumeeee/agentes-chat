@@ -969,7 +969,7 @@ export interface Transcript {
   failedTries?: number;
   /** Its CLI failed a turn before anything ran and the run tried once more (`cli_failed` retried once). */
   cliRetried?: boolean;
-  /** Replies cut off at their output limit with tool calls left, in the whole run (`MAX_CUT_REPLIES`). */
+  /** Replies cut off at their output limit, with tool calls or text only, in the whole run (`MAX_CUT_REPLIES`). */
   cutReplies?: number;
   /**
    * When the computer first had no room for this run's turn (ms), until a turn starts or it waits on something else.
@@ -1355,7 +1355,7 @@ export const CONTINUE_AFTER_CUT =
 /** The result of a call in a step cut by a server restart that never started. */
 const NOT_RUN_BY_RESTART =
   "Interrupted by a server restart before it ran: nothing was done. Call it again if it's still needed.";
-/** Replies cut off with tool calls a run may try again; one more ends it. */
+/** Replies cut off at their output limit a run may go on from, with tool calls or text only; one more ends it. */
 const MAX_CUT_REPLIES = 2;
 /** Put before the error of a call still running when a server restart began: the restart may be what ended it. */
 const CUT_BY_RESTART =
@@ -2074,8 +2074,15 @@ async function executeRunInner(
   let postCutReply: (() => Promise<void>) | null = null;
   /** `ledger`: the routine run's coded reason when the run error's own code isn't the right one. */
   const fail = async (reason: string, ledger?: { code: string; detail?: string }, model?: string) => {
-    // A reply its output limit cut whose next call failed: what it wrote so far goes out, then the failure shows.
-    if (postCutReply && transcript?.cutReply?.trim() && reason !== "agent_archived" && !standingErrorDetail(reason))
+    // A reply its output limit cut whose next call failed: what it wrote so far goes out, then the failure shows. Never
+    // a background run's, which posts nothing by itself.
+    if (
+      postCutReply &&
+      !run.background &&
+      transcript?.cutReply?.trim() &&
+      reason !== "agent_archived" &&
+      !standingErrorDetail(reason)
+    )
       await postCutReply();
     // The turn after a held reply failed (its provider, its plan): that reply is still the answer, and it goes out.
     if (
@@ -7221,20 +7228,31 @@ async function executeRunInner(
       // A reply cut at the output limit with no call in flight goes on in the next call, within the run's steps and
       // budget; its parts are posted as one reply (as several messages past what one holds). Not once it fills one
       // message, nor after a second cut in a row with no text (all thinking): neither is worth the budget it spends.
+      // Nor past the run's tries at a cut reply (`MAX_CUT_REPLIES`), which it shares with cut calls.
       const cutWords = textOf(result.content);
+      const cutWordsOnly = result.stopReason === "max_tokens" && toolUses.length === 0 && turnPlan.kind === "model";
       if (
-        result.stopReason === "max_tokens" &&
-        toolUses.length === 0 &&
-        turnPlan.kind === "model" &&
+        cutWordsOnly &&
         result.content.length > 0 &&
         run.turns < maxTurns &&
+        (transcript.cutReplies ?? 0) < MAX_CUT_REPLIES &&
         (cutWords.trim() !== "" || transcript.cutReply === undefined) &&
         (transcript.cutReply ?? "").length + cutWords.length < MAX_MESSAGE_LENGTH
       ) {
         transcript.cutReply = `${transcript.cutReply ?? ""}${cutWords}`;
         transcript.messages.push({ role: "user", content: CONTINUE_AFTER_CUT });
+        transcript.cutReplies = (transcript.cutReplies ?? 0) + 1;
         await saveTranscript(db, transcript);
         continue;
+      }
+      // Still cut: it ends as at the step cap, so people see it isn't finished. What it wrote goes out, then the line
+      // with Continuar; a routine's run fails with it as its record.
+      if (cutWordsOnly && turnText) {
+        if (run.background)
+          return fail("empty_reply_limit", { code: "empty_reply_limit", detail: stripSentinel(turnText) });
+        transcript.cutReply = `${transcript.cutReply ?? ""}${cutWords}`;
+        await postCutReply?.();
+        return endAtStepLimit();
       }
       // A call cut after such a part is answered below and the run goes on: the part still waits for the rest.
       if (result.stopReason !== "max_tokens" || toolUses.length === 0) delete transcript.cutReply;
