@@ -366,7 +366,7 @@ export const SHARE_INPUT = {
 export const SHARE_HINT = "To show a screenshot in this conversation, take it with share: true.";
 
 /** What sharing a file makes: a Drive file ("Write files"), as `create_artifact` does. Never Run code. */
-const DRIVE_FILE = { name: "create_artifact", scope: "drive:write" };
+export const DRIVE_FILE = { name: "create_artifact", scope: "drive:write" };
 
 /**
  * A file the agent just saved in its folder (`saved`: that tool's answer), shown in this conversation: it goes to

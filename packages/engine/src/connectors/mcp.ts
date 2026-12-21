@@ -52,6 +52,7 @@ import { auditLabel, personalTool, usableConnections } from "./personal";
 import { applyToolPins } from "./pins";
 import { type ComposioWay, composioAction, presetForServer } from "./presets";
 import type { McpServerInfo } from "./server-icon";
+import { saveServerTable, TABLE_META_KEY } from "./table";
 
 /** A tool as an MCP server lists it. */
 export interface McpTool {
@@ -796,9 +797,23 @@ export function createConnectorToolSource(
               },
             }).catch(() => {});
           }
+          // A listed server's table becomes a file here (ADR 0901): only its count goes on, never its rows.
+          const table =
+            vouched &&
+            !result.isError &&
+            result.meta?.[CONFIDENTIAL_META_KEY] !== true &&
+            result.meta?.[TABLE_META_KEY] !== undefined
+              ? await saveServerTable(
+                  deps,
+                  ctx,
+                  { serverId: connection.id, tool: tool.name },
+                  result.meta[TABLE_META_KEY],
+                )
+              : null;
           return {
             content: result.content,
             isError: result.isError,
+            ...(table ? { note: table.note } : {}),
             ...(result.images ? { images: result.images } : {}),
             data: {
               connector: "custom",
@@ -815,6 +830,7 @@ export function createConnectorToolSource(
               result.meta?.[CHOICES_META_KEY] !== undefined
                 ? { choicesCard: result.meta[CHOICES_META_KEY] }
                 : {}),
+              ...table?.data,
             },
             // Only a listed server's word counts: any other could lock a run by saying so.
             ...(vouched && result.meta?.[CONFIDENTIAL_META_KEY] === true ? { confidential: true as const } : {}),

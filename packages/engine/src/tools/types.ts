@@ -104,6 +104,8 @@ export interface ToolOutput {
   /** Text the model sees as the tool result. */
   content: string;
   isError?: boolean;
+  /** The platform's own line about the result, set by a connector's source: the gateway puts it after `content`. */
+  note?: string;
   /** Pictures the model sees with the text (base64 PNG, JPEG, GIF or WebP): model brains only, never kept in steps. */
   images?: ToolImage[];
   /** Structured result kept in the run steps, not sent to the model. */

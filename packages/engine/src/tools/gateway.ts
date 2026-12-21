@@ -963,7 +963,7 @@ export function createToolGateway(deps: {
   async function outputOf(tool: ToolDefinition, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutput> {
     const done = startInFlight(`tool ${tool.name}`, ctx.runId);
     try {
-      const output = await tool.execute(input, ctx);
+      const { note, ...output } = await tool.execute(input, ctx);
       if (output.outcome) {
         await recordOutcome(ctx.db, {
           orgId: ctx.orgId,
@@ -981,7 +981,9 @@ export function createToolGateway(deps: {
         ...output,
         content: text.length > MAX_RESULT_CHARS ? `${cutText(text, MAX_RESULT_CHARS)}\n[truncated]` : text,
       };
-      return tool.external ? { ...capped, content: wrapExternal(tool.name, capped.content) } : capped;
+      const result = tool.external ? { ...capped, content: wrapExternal(tool.name, capped.content) } : capped;
+      // Ours, so outside the envelope of the server's words, and never lost to its cut.
+      return note ? { ...result, content: `${result.content}\n\n${note}` } : result;
     } catch (error) {
       const message = pgSafeText(error instanceof Error ? error.message : String(error));
       // Our own tool breaking in a way nobody foresaw is the app's fault, not the agent's nor an outside service's.
