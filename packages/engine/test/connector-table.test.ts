@@ -62,6 +62,8 @@ interface Options {
   serverUrl?: string;
   /** Without "Write files": taken from the agent. */
   noDrive?: boolean;
+  /** The agent asks a person before every change (`approvalsLevel: "always"`). */
+  always?: boolean;
   artifacts?: (deps: ArtifactDeps) => ArtifactDeps;
   /** The server answers over real HTTP, through the transport a connection by address uses. */
   overHttp?: boolean;
@@ -131,6 +133,8 @@ async function stockWorld(options: Options) {
       .set({ serverUrl: options.serverUrl })
       .where(eq(schema.connectorConnections.id, started.server.id));
   if (options.noDrive) await w.db.delete(schema.agentScopes).where(eq(schema.agentScopes.scope, "drive:write"));
+  if (options.always)
+    await w.db.update(schema.agents).set({ approvalsLevel: "always" }).where(eq(schema.agents.id, w.agents.kai?.id ?? ""));
   const logged: unknown[] = [];
   connectors = createConnectorToolSource({
     ...deps,
@@ -308,6 +312,15 @@ describe("a table that makes no file", () => {
     expect(w.files).toEqual([]);
     expect(w.told).toContain("Items listed.");
     expect(w.told).toContain('\\"Write files\\" (drive:write)');
+    expect(w.told).not.toContain("Planilha criada");
+  });
+
+  test("an agent that asks before every change: no file is made on its own, and it reads that a person must approve", async () => {
+    const w = await stockWorld({ payload: table(3), always: true });
+    expect(w.files).toEqual([]);
+    expect(await w.cards()).toEqual([]);
+    expect(w.told).toContain("Items listed.");
+    expect(w.told).toContain("No spreadsheet was made");
     expect(w.told).not.toContain("Planilha criada");
   });
 
