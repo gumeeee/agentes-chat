@@ -19,6 +19,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { openContextMenu } from "@/lib/context-menu";
+import { FindBox } from "./FindBox";
 import { FormulaBar } from "./FormulaBar";
 import { FormulaInput } from "./FormulaInput";
 import { Grid, type GridArea, type GridHandle } from "./Grid";
@@ -310,6 +311,14 @@ export function WorkbookView({ workbook, locale: tag, notice, className }: Workb
             focusGrid();
           }
         }}
+        find={
+          <FindBox
+            key={source.sheet}
+            source={source}
+            onGo={(at) => setSel(collapsed(anchorOf(at, source.merges)))}
+            onLeave={focusGrid}
+          />
+        }
       />
       <Grid
         ref={grid}

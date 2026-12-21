@@ -26153,6 +26153,14 @@
       "sortDesc": "Trier de Z à A",
       "functions": "Fonctions",
       "nameBox": "Cellule ou plage. Saisissez-en une pour y aller",
+      "find": {
+        "label": "Rechercher dans cette feuille",
+        "placeholder": "Rechercher",
+        "clear": "Effacer la recherche",
+        "next": "Suivant",
+        "place": "{{at}} sur {{total}}",
+        "none": "Aucun résultat"
+      },
       "fx": "Formule",
       "formula": "Contenu de la cellule",
       "cellLabel": "Cellule {{cell}}",

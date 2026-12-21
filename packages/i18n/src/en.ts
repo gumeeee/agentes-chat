@@ -27320,6 +27320,16 @@ export const en = {
       functions: "Functions",
       /** The name box at the formula bar's start ("B4", "B2:E9"). */
       nameBox: "Cell or range. Type one to go there",
+      /** Finding text in the sheet shown, at the formula bar's end. */
+      find: {
+        label: "Find in this sheet",
+        placeholder: "Find",
+        clear: "Clear the search",
+        next: "Next",
+        /** Which of the cells found is selected ("3 of 12"). */
+        place: "{{at}} of {{total}}",
+        none: "Nothing found",
+      },
       fx: "Formula",
       formula: "Cell content",
       cellLabel: "Cell {{cell}}",

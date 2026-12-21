@@ -25337,6 +25337,14 @@
       "sortDesc": "Von Z bis A sortieren",
       "functions": "Funktionen",
       "nameBox": "Zelle oder Bereich. Gib einen ein, um dorthin zu springen",
+      "find": {
+        "label": "In diesem Blatt suchen",
+        "placeholder": "Suchen",
+        "clear": "Suche löschen",
+        "next": "Weiter",
+        "place": "{{at}} von {{total}}",
+        "none": "Nichts gefunden"
+      },
       "fx": "Formel",
       "formula": "Zellinhalt",
       "cellLabel": "Zelle {{cell}}",

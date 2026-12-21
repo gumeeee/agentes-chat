@@ -26003,6 +26003,14 @@
       "sortDesc": "Ordenar de Z a A",
       "functions": "Funciones",
       "nameBox": "Celda o rango. Escribe uno para ir allí",
+      "find": {
+        "label": "Buscar en esta hoja",
+        "placeholder": "Buscar",
+        "clear": "Borrar la búsqueda",
+        "next": "Siguiente",
+        "place": "{{at}} de {{total}}",
+        "none": "No se encontró nada"
+      },
       "fx": "Fórmula",
       "formula": "Contenido de la celda",
       "cellLabel": "Celda {{cell}}",

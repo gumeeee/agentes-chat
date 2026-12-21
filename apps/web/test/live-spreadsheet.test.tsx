@@ -701,3 +701,70 @@ describe("an uploaded workbook, read-only", () => {
     expect(screen().getByText("Esta planilha está vazia")).toBeTruthy();
   });
 });
+
+describe("finding text in a sheet", () => {
+  const findBox = () => screen().getByRole("searchbox", { name: "Localizar nesta aba" });
+  const find = (text: string) =>
+    act(() => {
+      fireEvent.change(findBox(), { target: { value: text } });
+    });
+  const status = () => document.querySelector(".sheet-find [role=status]")?.textContent;
+  const long = Array.from({ length: 10_000 }, (_, i) => [`ITEM-${String(i + 1).padStart(6, "0")}`, `Peça ${i % 7}`]);
+
+  test("a live spreadsheet: the last of 10,000 rows is found, selected and counted", async () => {
+    const s = await open([["Código", "Título"], ...long]);
+    await find("item-010000");
+    expect(nameBox().value).toBe("A10001");
+    expect(bar().value).toBe("ITEM-010000");
+    expect(status()).toBe("1 de 1");
+    // Looking changes nothing in the file.
+    expect(s.cell(10_000, 0)?.v).toBe("ITEM-010000");
+  });
+
+  test("each Enter goes to the next one, and after the last to the first", async () => {
+    await open([["azul"], ["verde"], ["Azul claro"], ["AZUL"]]);
+    await find("azul");
+    expect([nameBox().value, status()]).toEqual(["A1", "1 de 3"]);
+    await act(() => {
+      fireEvent.keyDown(findBox(), { key: "Enter" });
+    });
+    expect([nameBox().value, status()]).toEqual(["A3", "2 de 3"]);
+    await act(() => {
+      fireEvent.click(screen().getByRole("button", { name: "Próxima" }));
+    });
+    expect([nameBox().value, status()]).toEqual(["A4", "3 de 3"]);
+    await act(() => {
+      fireEvent.keyDown(findBox(), { key: "Enter" });
+    });
+    expect([nameBox().value, status()]).toEqual(["A1", "1 de 3"]);
+  });
+
+  test("text no cell holds: it says so and the selection stays", async () => {
+    await open([["azul"], ["verde"]]);
+    await go("A2");
+    await find("roxo");
+    expect(status()).toBe("Nada encontrado");
+    expect(nameBox().value).toBe("A2");
+    await find("");
+    expect(status()).toBe("");
+  });
+
+  test("a cell being typed is written before the selection moves", async () => {
+    const s = await open([["azul"], ["verde"]]);
+    await go("B1");
+    await type("rosa");
+    await find("verde");
+    expect(s.cell(0, 1)?.v).toBe("rosa");
+    expect(nameBox().value).toBe("A2");
+  });
+
+  test("an uploaded workbook has it too", async () => {
+    const cells = long.map(([v], r) => ({ r, c: 0, v }));
+    const workbook = { sheets: [{ name: "Itens", rows: cells.length, cols: 1, cells }] as SheetData[] };
+    await renderPage(<WorkbookView workbook={workbook} />, { api: createFakeApi(seedState()) });
+    await find("ITEM-010000");
+    expect([nameBox().value, status()]).toEqual(["A10000", "1 de 1"]);
+    await find("nada disso");
+    expect(status()).toBe("Nada encontrado");
+  });
+});

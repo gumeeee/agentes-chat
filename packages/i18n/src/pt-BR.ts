@@ -26663,6 +26663,14 @@ export const ptBR = {
       functions: "Funções",
       /** The name box at the formula bar's start ("B4", "B2:E9"). */
       nameBox: "Célula ou intervalo. Digite um para ir até lá",
+      find: {
+        label: "Localizar nesta aba",
+        placeholder: "Localizar",
+        clear: "Limpar a busca",
+        next: "Próxima",
+        place: "{{at}} de {{total}}",
+        none: "Nada encontrado",
+      },
       fx: "Fórmula",
       formula: "Conteúdo da célula",
       cellLabel: "Célula {{cell}}",

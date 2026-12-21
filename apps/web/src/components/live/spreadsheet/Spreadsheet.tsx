@@ -68,6 +68,7 @@ import { useToast } from "@/lib/toast";
 import type { LiveEditorProps } from "../editor";
 import { lastCopied, readClipboard, rememberCopy, writeClipboard } from "./clipboard";
 import { CELL_PAD_X, type RangeMark } from "./draw";
+import { FindBox } from "./FindBox";
 import { FormulaBar } from "./FormulaBar";
 import { FormulaAssist, FormulaInput } from "./FormulaInput";
 import {
@@ -1443,6 +1444,17 @@ export function Spreadsheet(props: LiveEditorProps) {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           onEditKey(e);
         }}
+        find={
+          <FindBox
+            key={source.sheet}
+            source={source}
+            onGo={(at) => {
+              if (edit && !commit()) return;
+              setSel(collapsed(anchorOf(at, source.merges)));
+            }}
+            onLeave={focusGrid}
+          />
+        }
       />
       <Grid
         ref={grid}

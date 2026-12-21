@@ -25516,6 +25516,14 @@
       "sortDesc": "Sorteren van Z naar A",
       "functions": "Functies",
       "nameBox": "Cel of bereik. Typ er een om erheen te gaan",
+      "find": {
+        "label": "Zoeken in dit blad",
+        "placeholder": "Zoeken",
+        "clear": "Zoekopdracht wissen",
+        "next": "Volgende",
+        "place": "{{at}} van {{total}}",
+        "none": "Niets gevonden"
+      },
       "fx": "Formule",
       "formula": "Celinhoud",
       "cellLabel": "Cel {{cell}}",

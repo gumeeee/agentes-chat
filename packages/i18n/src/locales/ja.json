@@ -24571,6 +24571,14 @@
       "sortDesc": "降順で並べ替え（Z→A）",
       "functions": "関数",
       "nameBox": "セルまたは範囲。入力するとそこへ移動します",
+      "find": {
+        "label": "このシートで検索",
+        "placeholder": "検索",
+        "clear": "検索をクリア",
+        "next": "次へ",
+        "place": "{{total}} 件中 {{at}} 件目",
+        "none": "見つかりませんでした"
+      },
       "fx": "数式",
       "formula": "セルの内容",
       "cellLabel": "セル{{cell}}",

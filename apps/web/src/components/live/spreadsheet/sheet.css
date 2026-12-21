@@ -175,6 +175,28 @@
   min-width: 0;
 }
 
+/* Finding text, at the bar's end: where it is among what was found, then the field. */
+.sheet-find {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sheet-find__words {
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sheet-find__field {
+  width: 180px;
+}
+@container sheet (max-width: 560px) {
+  .sheet-find__field {
+    width: 112px;
+  }
+}
+
 /* A cell's text as typed: a textarea over a layer that draws a formula's references in their colors. */
 .sheet-fx {
   position: relative;

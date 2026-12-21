@@ -24563,6 +24563,14 @@
       "sortDesc": "내림차순 정렬(Z→A)",
       "functions": "함수",
       "nameBox": "셀 또는 범위. 입력하면 그곳으로 이동해요",
+      "find": {
+        "label": "이 시트에서 찾기",
+        "placeholder": "찾기",
+        "clear": "검색 지우기",
+        "next": "다음",
+        "place": "{{total}}개 중 {{at}}번째",
+        "none": "찾은 내용이 없습니다"
+      },
       "fx": "수식",
       "formula": "셀 내용",
       "cellLabel": "{{cell}} 셀",

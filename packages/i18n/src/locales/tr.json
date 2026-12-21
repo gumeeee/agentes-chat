@@ -25256,6 +25256,14 @@
       "sortDesc": "Z'den A'ya sırala",
       "functions": "İşlevler",
       "nameBox": "Hücre veya aralık. Oraya gitmek için birini yazın",
+      "find": {
+        "label": "Bu sayfada bul",
+        "placeholder": "Bul",
+        "clear": "Aramayı temizle",
+        "next": "Sonraki",
+        "place": "{{at}} / {{total}}",
+        "none": "Hiçbir şey bulunamadı"
+      },
       "fx": "Formül",
       "formula": "Hücre içeriği",
       "cellLabel": "Hücre {{cell}}",

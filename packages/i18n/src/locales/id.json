@@ -24675,6 +24675,14 @@
       "sortDesc": "Urutkan Z ke A",
       "functions": "Fungsi",
       "nameBox": "Sel atau rentang. Ketik salah satu untuk menuju ke sana",
+      "find": {
+        "label": "Cari di lembar ini",
+        "placeholder": "Cari",
+        "clear": "Hapus pencarian",
+        "next": "Berikutnya",
+        "place": "{{at}} dari {{total}}",
+        "none": "Tidak ada yang ditemukan"
+      },
       "fx": "Rumus",
       "formula": "Isi sel",
       "cellLabel": "Sel {{cell}}",

@@ -26859,6 +26859,14 @@
       "sortDesc": "Sortuj od Z do A",
       "functions": "Funkcje",
       "nameBox": "Komórka lub zakres. Wpisz, aby przejść",
+      "find": {
+        "label": "Znajdź w tym arkuszu",
+        "placeholder": "Znajdź",
+        "clear": "Wyczyść wyszukiwanie",
+        "next": "Następne",
+        "place": "{{at}} z {{total}}",
+        "none": "Nic nie znaleziono"
+      },
       "fx": "Formuła",
       "formula": "Zawartość komórki",
       "cellLabel": "Komórka {{cell}}",

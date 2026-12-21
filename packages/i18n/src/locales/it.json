@@ -26173,6 +26173,14 @@
       "sortDesc": "Ordina dalla Z alla A",
       "functions": "Funzioni",
       "nameBox": "Cella o intervallo. Digitane uno per andarci",
+      "find": {
+        "label": "Trova in questo foglio",
+        "placeholder": "Trova",
+        "clear": "Cancella la ricerca",
+        "next": "Successivo",
+        "place": "{{at}} di {{total}}",
+        "none": "Nessun risultato"
+      },
       "fx": "Formula",
       "formula": "Contenuto della cella",
       "cellLabel": "Cella {{cell}}",

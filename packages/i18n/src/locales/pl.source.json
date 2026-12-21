@@ -61471,6 +61471,24 @@
   "live.sheet.nameBox": {
     "value": "Cell or range. Type one to go there"
   },
+  "live.sheet.find.label": {
+    "value": "Find in this sheet"
+  },
+  "live.sheet.find.placeholder": {
+    "value": "Find"
+  },
+  "live.sheet.find.clear": {
+    "value": "Clear the search"
+  },
+  "live.sheet.find.next": {
+    "value": "Next"
+  },
+  "live.sheet.find.place": {
+    "value": "{{at}} of {{total}}"
+  },
+  "live.sheet.find.none": {
+    "value": "Nothing found"
+  },
   "live.sheet.fx": {
     "value": "Formula"
   },
