@@ -134,7 +134,10 @@ async function stockWorld(options: Options) {
       .where(eq(schema.connectorConnections.id, started.server.id));
   if (options.noDrive) await w.db.delete(schema.agentScopes).where(eq(schema.agentScopes.scope, "drive:write"));
   if (options.always)
-    await w.db.update(schema.agents).set({ approvalsLevel: "always" }).where(eq(schema.agents.id, w.agents.kai?.id ?? ""));
+    await w.db
+      .update(schema.agents)
+      .set({ approvalsLevel: "always" })
+      .where(eq(schema.agents.id, w.agents.kai?.id ?? ""));
   const logged: unknown[] = [];
   connectors = createConnectorToolSource({
     ...deps,

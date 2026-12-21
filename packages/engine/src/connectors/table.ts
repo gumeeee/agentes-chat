@@ -1,8 +1,10 @@
 import { cellsMap, LIVE_LIMITS, parseCellKey, rowIds, sheetIds } from "@agenteschat/live";
 import { ARTIFACT_LIMITS, type ArtifactActor, type ArtifactDeps, deleteArtifact } from "../artifacts";
+import { runAuthorityById } from "../authority";
 import { createTableSpreadsheet } from "../live/create";
 import { loadHeadDoc } from "../live/store";
 import { replyThreadOf } from "../runs";
+import { approvalsLevelOf, toolPolicy } from "../tools/run-policy";
 import { BUILTIN_SCOPES, freshGrantedKeys, isAllowed, toolAccess } from "../tools/scopes";
 import type { ToolContext } from "../tools/types";
 import { DRIVE_FILE } from "../uploads";
@@ -93,6 +95,15 @@ async function storedRows(deps: ArtifactDeps, orgId: string, fileId: string): Pr
 async function missingPermission(ctx: ToolContext): Promise<string | null> {
   // The confidential lock (ADR 0190): nothing of such a conversation becomes a file.
   if (ctx.confidential) return "this conversation holds confidential text, so nothing in it becomes a file";
+  // The same table as the gateway's for `create_artifact`: a call that asks a person asks, and here nobody can be
+  // asked, so it makes no file.
+  if (ctx.runId) {
+    const authority = await runAuthorityById(ctx.db, ctx.orgId, ctx.runId);
+    const decision = toolPolicy(authority, DRIVE_FILE, await approvalsLevelOf(ctx.db, ctx.orgId, ctx.agentId));
+    if (decision.action === "refuse") return decision.reason;
+    if (decision.action === "approve")
+      return "making a Drive file asks a person's approval for you, and this answer can't ask; call create_artifact yourself";
+  }
   const access = toolAccess(await freshGrantedKeys(ctx.db, ctx.orgId, ctx.agentId), DRIVE_FILE);
   if (isAllowed(access)) return null;
   return access === "denied"
