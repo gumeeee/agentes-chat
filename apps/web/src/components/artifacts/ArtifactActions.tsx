@@ -163,11 +163,12 @@ export function useArtifactDownload() {
     ...(kind === "table"
       ? [{ key: "csv", format: "csv" as const, icon: "table" as const, label: t("artifacts.formatCsv") }]
       : []),
-    // Live files (ADR 0198): a spreadsheet as Excel or CSV, a presentation as PowerPoint or PDF, a canvas as JSON.
+    // Live files (ADR 0198): a spreadsheet as Excel, CSV or PDF, a presentation as PowerPoint or PDF, a canvas as JSON.
     ...(kind === "spreadsheet"
       ? [
           { key: "xlsx", format: "xlsx" as const, icon: "spreadsheet" as const, label: t("live.shell.formats.xlsx") },
           { key: "csv", format: "csv" as const, icon: "table" as const, label: t("live.shell.formats.csv") },
+          { key: "pdf", format: "pdf" as const, icon: "document" as const, label: t("live.shell.formats.pdf") },
         ]
       : []),
     ...(kind === "slides"

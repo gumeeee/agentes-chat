@@ -374,6 +374,10 @@ describe("the live file's page", () => {
     const again = await formats();
     expect(again.getByRole("menuitem", { name: "CSV (.csv, primeira aba)" })).toBeTruthy();
     expect(again.queryByRole("menuitem", { name: "JSON (.json)" })).toBeNull();
+    // And as a PDF, made by the server (ADR 0901).
+    await click(again.getByRole("menuitem", { name: "PDF (.pdf)" }));
+    expect(saved.at(-1)?.url).toContain("format=pdf");
+    expect(saved.at(-1)?.name).toBe("orcamento.pdf");
   });
 
   test("a file that doesn't exist (or isn't shared) says so, with the way back to the Drive", async () => {
