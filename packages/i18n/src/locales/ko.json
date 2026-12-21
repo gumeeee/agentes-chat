@@ -24215,6 +24215,7 @@
     },
     "defaults": {
       "sheetName": "시트 {{n}}",
+      "page": "{{page}} / {{pages}}페이지",
       "restored": "버전 {{version}} 복원함",
       "fromFile": "{{name}}에서 만듦"
     },

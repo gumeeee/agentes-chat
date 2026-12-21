@@ -26376,6 +26376,7 @@
     },
     "defaults": {
       "sheetName": "Лист {{n}}",
+      "page": "страница {{page}} из {{pages}}",
       "restored": "Восстановлена версия {{version}}",
       "fromFile": "Создано из {{name}}"
     },

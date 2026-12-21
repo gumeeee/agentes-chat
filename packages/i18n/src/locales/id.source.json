@@ -60613,6 +60613,9 @@
   "live.defaults.sheetName": {
     "value": "Sheet {{n}}"
   },
+  "live.defaults.page": {
+    "value": "page {{page}} of {{pages}}"
+  },
   "live.defaults.restored": {
     "value": "Restored version {{version}}"
   },

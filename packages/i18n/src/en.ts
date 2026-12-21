@@ -26937,6 +26937,8 @@ export const en = {
     defaults: {
       /** The first sheet of a new spreadsheet. */
       sheetName: "Sheet {{n}}",
+      /** At the foot of each page of a spreadsheet's PDF: `page` and `pages` are numbers ("page 2 of 14"). */
+      page: "page {{page}} of {{pages}}",
       /** The note of the version written when an earlier one is brought back. */
       restored: "Restored version {{version}}",
       /** The note of the first version of a file made editable from an uploaded Office file (ADR 0198). */

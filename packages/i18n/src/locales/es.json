@@ -25631,6 +25631,7 @@
     },
     "defaults": {
       "sheetName": "Hoja {{n}}",
+      "page": "página {{page}} de {{pages}}",
       "restored": "Versión {{version}} restaurada",
       "fromFile": "Creado a partir de {{name}}"
     },

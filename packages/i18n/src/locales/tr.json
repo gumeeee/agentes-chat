@@ -24896,6 +24896,7 @@
     },
     "defaults": {
       "sheetName": "Sayfa {{n}}",
+      "page": "sayfa {{page}} / {{pages}}",
       "restored": "Sürüm {{version}} geri yüklendi",
       "fromFile": "{{name}} dosyasından oluşturuldu"
     },

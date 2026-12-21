@@ -26475,6 +26475,7 @@
     },
     "defaults": {
       "sheetName": "Arkusz {{n}}",
+      "page": "strona {{page}} z {{pages}}",
       "restored": "Przywrócono wersję {{version}}",
       "fromFile": "Utworzono na podstawie: {{name}}"
     },

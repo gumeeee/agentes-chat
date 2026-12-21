@@ -272,10 +272,10 @@ export function spreadsheetFromData(doc: Y.Doc, data: WorkbookData, origin: Live
 
 /**
  * A sheet of the document as data: its non-empty cells (and formatted empty ones) in row order, formulas back in
- * English A1, values as computed, what each cell shows in English, and the sizes, merges, frozen panes and tab color
+ * English A1, values as computed, what each cell shows (in English, or `shownIn`), and the sizes, merges, frozen panes and tab color
  * that differ from a new sheet's.
  */
-export function sheetToData(doc: Y.Doc, sheetId: string, engine: SheetValues): SheetData {
+export function sheetToData(doc: Y.Doc, sheetId: string, engine: SheetValues, shownIn = EN): SheetData {
   const rows = rowIds(doc, sheetId);
   const cols = colIds(doc, sheetId);
   const rowAt = indexOf(rows);
@@ -301,7 +301,7 @@ export function sheetToData(doc: Y.Doc, sheetId: string, engine: SheetValues): S
     } else if (cell.v !== undefined) out.v = cell.v;
     if (cell.s) out.s = cell.s;
     if (out.v !== undefined || out.f !== undefined || out.e !== undefined) {
-      out.t = engine.display(sheetId, ids[0], ids[1], EN);
+      out.t = engine.display(sheetId, ids[0], ids[1], shownIn);
     }
     cells.push(out);
   }

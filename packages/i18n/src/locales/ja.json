@@ -24223,6 +24223,7 @@
     },
     "defaults": {
       "sheetName": "シート{{n}}",
+      "page": "{{page}} / {{pages}} ページ",
       "restored": "バージョン{{version}}を復元",
       "fromFile": "{{name}}から作成"
     },

@@ -9,6 +9,9 @@ import {
   SheetError,
   SYSTEM,
   setDocumentSource,
+  sheetIds,
+  sheetLocale,
+  sheetToData,
   slidesFromData,
   spreadsheetFromData,
   spreadsheetToData,
@@ -47,6 +50,7 @@ import {
   officeUnsupported,
   readPptx,
   readWorkbook,
+  sheetPdf,
   slidesPdf,
   writeCsv,
   writePptx,
@@ -333,13 +337,14 @@ const CONTENT_TYPES: Record<string, string> = {
   json: "application/json",
 };
 
-/** A live document written out as `format` (null: its kind's own), or `artifact.format_unavailable`. */
+/** A live document written out as `format` (null: its kind's own), or `artifact.format_unavailable`; `reader`: whose. */
 export async function writeLiveExport(
   deps: ArtifactDeps,
   file: { orgId: string; id: string; title: string },
   kind: LiveArtifactKind,
   doc: Y.Doc,
   format: ArtifactFileFormat | LiveExportFormat | null,
+  reader: string | null = null,
 ): Promise<LiveExport> {
   const out = (ext: string, body: Uint8Array): LiveExport => ({ body, contentType: CONTENT_TYPES[ext] as string, ext });
   if (kind === "spreadsheet" && (format === null || format === "xlsx" || format === "csv")) {
@@ -352,6 +357,20 @@ export async function writeLiveExport(
         return out("csv", new TextEncoder().encode(`\ufeff${writeCsv(sheet)}`));
       }
       return out("xlsx", writeXlsx(data));
+    } finally {
+      engine.destroy();
+    }
+  }
+  if (kind === "spreadsheet" && format === "pdf") {
+    const engine = new SheetEngine(doc);
+    try {
+      const locale = await personLocale(deps.db, reader);
+      // The first sheet, as the CSV has it (ADR 0901 §7).
+      const [first] = sheetIds(doc);
+      const cells = first ? sheetToData(doc, first, engine, sheetLocale(locale)) : { cells: [] };
+      const footer = (page: number, pages: number) =>
+        serverText(locale, "live.defaults.page", { page: String(page), pages: String(pages) });
+      return out("pdf", sheetPdf(cells, file.title, footer));
     } finally {
       engine.destroy();
     }
@@ -383,8 +402,8 @@ export async function writeLiveExport(
 }
 
 /** The Drive's writer of live files' downloads, versions included (`setLiveExporter` at boot). */
-export const officeLiveExporter: LiveExporter = ({ deps, artifact, kind, doc, format }) =>
-  writeLiveExport(deps, artifact, kind, doc, format);
+export const officeLiveExporter: LiveExporter = ({ deps, artifact, kind, doc, format, reader }) =>
+  writeLiveExport(deps, artifact, kind, doc, format, reader);
 
 /** A download's name: the title's letters and digits, the format's extension. */
 function exportName(title: string, ext: string) {
@@ -423,7 +442,14 @@ export async function exportLive(
     }
   }
   try {
-    const made = await writeLiveExport(deps, a, access.kind, doc, format);
+    const made = await writeLiveExport(
+      deps,
+      a,
+      access.kind,
+      doc,
+      format,
+      actor.type === "person" ? actor.userId : null,
+    );
     return { body: made.body, contentType: made.contentType, filename: exportName(a.title, made.ext) };
   } finally {
     doc.destroy();

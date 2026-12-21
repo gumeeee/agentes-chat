@@ -25156,6 +25156,7 @@
     },
     "defaults": {
       "sheetName": "Blad {{n}}",
+      "page": "pagina {{page}} van {{pages}}",
       "restored": "Versie {{version}} teruggezet",
       "fromFile": "Gemaakt van {{name}}"
     },

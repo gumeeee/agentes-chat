@@ -29,6 +29,7 @@ export {
 export { odsFormula, readOds } from "./ods-read";
 export { readPptx } from "./pptx-read";
 export { type DeckMediaReader, writePptx } from "./pptx-write";
+export { sheetPdf } from "./sheet-pdf";
 export { slidesPdf } from "./slides-pdf";
 export { readBiff, readXls } from "./xls-read";
 export { BUILTIN_NUMBER_FORMATS, readXlsx } from "./xlsx-read";

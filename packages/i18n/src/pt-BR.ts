@@ -26311,6 +26311,7 @@ export const ptBR = {
     },
     defaults: {
       sheetName: "Planilha {{n}}",
+      page: "página {{page}} de {{pages}}",
       restored: "Versão {{version}} restaurada",
       fromFile: "Feito a partir de {{name}}",
     },

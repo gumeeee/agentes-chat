@@ -25781,6 +25781,7 @@
     },
     "defaults": {
       "sheetName": "Feuille {{n}}",
+      "page": "page {{page}} sur {{pages}}",
       "restored": "Version {{version}} restaurée",
       "fromFile": "Créé à partir de {{name}}"
     },

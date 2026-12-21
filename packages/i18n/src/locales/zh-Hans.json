@@ -24407,6 +24407,7 @@
     },
     "defaults": {
       "sheetName": "工作表 {{n}}",
+      "page": "第 {{page}} 页，共 {{pages}} 页",
       "restored": "已恢复版本 {{version}}",
       "fromFile": "由 {{name}} 创建"
     },

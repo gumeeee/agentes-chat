@@ -4143,7 +4143,7 @@ export async function artifactFile(
 ): Promise<{ body: Uint8Array; contentType: string; filename: string }> {
   const a = await readable(deps, { type: "person", userId }, orgId, artifactId);
   const v = await versionRow(deps.db, a, options.version);
-  if (isLiveArtifactKind(a.kind)) return liveFile(deps, a, a.kind, v, options);
+  if (isLiveArtifactKind(a.kind)) return liveFile(deps, a, a.kind, v, { ...options, reader: userId });
   if (a.kind === "file") {
     // Uploaded files download as they are: original bytes, name and type.
     if (options.format) {
@@ -4218,6 +4218,8 @@ export type LiveExporter = (input: {
   kind: LiveArtifactKind;
   doc: Y.Doc;
   format: ArtifactFileFormat | null;
+  /** Who downloads it: a PDF is written in their language. */
+  reader: string;
 }) => Promise<LiveExport>;
 
 let liveExporter: LiveExporter | null = null;
@@ -4241,7 +4243,7 @@ async function liveFile(
   a: ArtifactRow,
   kind: LiveArtifactKind,
   v: VersionRow,
-  options: { version?: number; format?: ArtifactFileFormat },
+  options: { version?: number; format?: ArtifactFileFormat; reader: string },
 ): Promise<{ body: Uint8Array; contentType: string; filename: string }> {
   const doc =
     options.version === undefined
@@ -4255,7 +4257,7 @@ async function liveFile(
       return { body: out.body, contentType: out.contentType, filename: fileName(a, v.version, out.ext) };
     }
     if (liveExporter) {
-      const out = await liveExporter({ deps, artifact: a, kind, doc, format });
+      const out = await liveExporter({ deps, artifact: a, kind, doc, format, reader: options.reader });
       return { body: out.body, contentType: out.contentType, filename: fileName(a, v.version, out.ext) };
     }
     if (kind === "canvas" && (format === null || format === "json")) {

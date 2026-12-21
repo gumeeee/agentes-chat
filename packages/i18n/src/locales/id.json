@@ -24327,6 +24327,7 @@
     },
     "defaults": {
       "sheetName": "Lembar {{n}}",
+      "page": "halaman {{page}} dari {{pages}}",
       "restored": "Versi {{version}} dipulihkan",
       "fromFile": "Dibuat dari {{name}}"
     },

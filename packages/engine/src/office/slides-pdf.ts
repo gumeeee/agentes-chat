@@ -38,7 +38,7 @@ type FontKey = string;
  * instances, embedded as subsets; a face the server doesn't have falls back to the engine's own regular or bold, and
  * with no font files at all to the PDF's standard fonts.
  */
-class Fonts {
+export class Fonts {
   readonly faces = new Map<FontKey, TrueTypeFont | null>();
   readonly used = new Map<FontKey, Map<number, number>>();
   /** PDF resource names, in the order faces were first used. */
@@ -99,7 +99,7 @@ class Fonts {
   }
 }
 
-function width(fonts: Fonts, text: string, font: FontKey, size: number): number {
+export function width(fonts: Fonts, text: string, font: FontKey, size: number): number {
   let w = 0;
   const f = fonts.face(font);
   if (f) {
@@ -115,7 +115,7 @@ function width(fonts: Fonts, text: string, font: FontKey, size: number): number 
 }
 
 /** Text as the content stream shows it: glyph ids in hex (embedded fonts) or a WinAnsi string. */
-function shown(fonts: Fonts, text: string, font: FontKey): string {
+export function shown(fonts: Fonts, text: string, font: FontKey): string {
   const f = fonts.face(font);
   if (!f) return `(${escapePdfString(text)})`;
   const used = fonts.usedOf(font);
@@ -129,7 +129,7 @@ function shown(fonts: Fonts, text: string, font: FontKey): string {
   return `<${hex}>`;
 }
 
-const n = (v: number) => (Number.isFinite(v) ? Number(v.toFixed(2)).toString() : "0");
+export const n = (v: number) => (Number.isFinite(v) ? Number(v.toFixed(2)).toString() : "0");
 
 function rgb(color: string): [number, number, number, number] {
   let v = color.replace(/^#/, "");
@@ -226,7 +226,7 @@ class Page {
   }
 }
 
-class PdfDoc {
+export class PdfDoc {
   private readonly objects: (string | Uint8Array)[] = [];
   private readonly states = new Map<string, number>();
   private readonly images = new Map<string, { ref: string; image: PdfImage } | null>();
@@ -294,7 +294,7 @@ class PdfDoc {
   }
 
   /** The finished file: fonts embedded with the glyphs the pages used, one shared resources dictionary. */
-  bytes(pages: string[][], title: string): Uint8Array {
+  bytes(pages: string[][], title: string, size = { w: 1920 * PT_PER_UNIT, h: 1080 * PT_PER_UNIT }): Uint8Array {
     const catalog = this.add("");
     const pagesId = this.add("");
     const resources = this.add("");
@@ -304,7 +304,7 @@ class PdfDoc {
         new Uint8Array(deflateSync(Buffer.from(ops.join("\n"), "latin1"))),
       );
       return this.add(
-        `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${n(1920 * PT_PER_UNIT)} ${n(1080 * PT_PER_UNIT)}] /Resources ${resources} 0 R /Contents ${content} 0 R >>`,
+        `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${n(size.w)} ${n(size.h)}] /Resources ${resources} 0 R /Contents ${content} 0 R >>`,
       );
     });
     const add = (body: string) => this.add(body);
