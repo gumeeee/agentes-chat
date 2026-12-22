@@ -152,9 +152,13 @@ export function readCsv(input: Uint8Array | string, name = "Sheet 1"): WorkbookD
   return { sheets: [{ name: title, rows: Math.max(records.length, 1), cols: Math.max(cols, 1), cells }] };
 }
 
+/** A table's column widths in px: the grid's default at least, never wider than a phone's screen. */
+const COL_PX = { min: 100, max: 400, perChar: 7, padding: 16 };
+
 /**
  * A table's columns and rows of text as a one-sheet workbook named `name`: the column names a bold, frozen first row,
- * each cell read as `readCsv` reads a field (numbers where plainly numbers, nothing a formula).
+ * each cell read as `readCsv` reads a field (numbers where plainly numbers, nothing a formula), each column as wide as
+ * its longest text (`COL_PX`).
  */
 export function tableWorkbook(
   name: string,
@@ -166,13 +170,22 @@ export function tableWorkbook(
     if (text) cells.push({ r: 0, c, v: text, s: { b: 1 } });
   });
   let cols = columns.length;
+  // Each column's longest text, its name counted: a title cut at the grid's 100 px default is unreadable.
+  const longest = columns.map((text) => text.length);
   rows.forEach((row, i) => {
     row.forEach((field, c) => {
+      if (field.length > (longest[c] ?? 0)) longest[c] = field.length;
       const v = fieldValue(field, false);
       if (v === undefined) return;
       cells.push({ r: i + 1, c, v });
       if (c + 1 > cols) cols = c + 1;
     });
+  });
+  // ponytail: ~7 px a character of the grid's font, not measured; measure on a canvas if wide scripts get cut.
+  const colWidths: Record<number, number> = {};
+  longest.forEach((chars, c) => {
+    const px = Math.min(COL_PX.max, chars * COL_PX.perChar + COL_PX.padding);
+    if (px > COL_PX.min) colWidths[c] = px;
   });
   return {
     sheets: [
@@ -182,6 +195,7 @@ export function tableWorkbook(
         cols: Math.max(cols, 1),
         cells,
         frozen: { rows: 1, cols: 0 },
+        ...(Object.keys(colWidths).length > 0 ? { colWidths } : {}),
       },
     ],
   };

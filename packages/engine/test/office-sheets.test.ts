@@ -13,6 +13,7 @@ import {
   writeCsv,
   writeXlsx,
 } from "../src/office";
+import { tableWorkbook } from "../src/office/csv";
 import { type FormulaContext, formulaText } from "../src/office/xls-formula";
 import { zip } from "../src/zip";
 
@@ -123,6 +124,43 @@ const LEGACY_FORMULAS = [
   "SUMIF(C2:C13,2,B2:B13)",
   "PMT(0.01,12,1000)",
 ];
+
+describe("a table's columns as wide as their text (tableWorkbook)", () => {
+  // Made-up rows: a short code, a title of 40 characters, a description far too long, a long header over short values.
+  const header = "Nome de uma coluna comprida";
+  const title = "Kit corrente coroa pinhão de moto fictí";
+  const book = tableWorkbook(
+    "Anúncios",
+    ["SKU", "Título", "Descrição", header],
+    [
+      ["A-1", `${title}o`, "x".repeat(300), "1"],
+      ["A-2", "Curto", "y", "2"],
+    ],
+  );
+  const widths = book.sheets[0]?.colWidths ?? {};
+
+  test("short text keeps the 100 px minimum, very long text stops at 400 px", () => {
+    expect(widths[0]).toBeUndefined();
+    expect(widths[2]).toBe(400);
+  });
+
+  test("in between, the longest text sets the width, the header counted", () => {
+    // 40 characters × 7 px + 16 px of padding; the header's 27 characters set the last one.
+    expect(widths[1]).toBe(40 * 7 + 16);
+    expect(widths[3]).toBe(header.length * 7 + 16);
+  });
+
+  test("the .xlsx keeps the widths and the CSV is the same as before", async () => {
+    const back = (await readWorkbook(writeXlsx(book), "anuncios.xlsx")).sheets[0];
+    expect(back?.colWidths?.[0]).toBeUndefined();
+    expect(back?.colWidths?.[1]).toBeCloseTo(widths[1] as number, -1);
+    expect(back?.colWidths?.[2]).toBeCloseTo(400, -1);
+    expect(cellAt(back, 1, 1)?.v).toBe(`${title}o`);
+    expect(writeCsv(book.sheets[0] as SheetData)).toBe(
+      `SKU,Título,Descrição,${header}\r\nA-1,${title}o,${"x".repeat(300)},1\r\nA-2,Curto,y,2\r\n`,
+    );
+  });
+});
 
 const fixture = (name: string) => new Uint8Array(readFileSync(join(import.meta.dir, "fixtures/office", name)));
 
