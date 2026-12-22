@@ -7,8 +7,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import * as Y from "yjs";
 import {
-  absorbToolData,
   type ArtifactDeps,
+  absorbToolData,
   CHOICES_META_KEY,
   CONFIDENTIAL_META_KEY,
   type ConnectorDeps,
