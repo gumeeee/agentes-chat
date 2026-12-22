@@ -33860,6 +33860,18 @@
   "artifacts.removedFile": {
     "value": "File removed"
   },
+  "artifacts.showRows": {
+    "value": {
+      "one": "Show the {{n}} row here",
+      "other": "Show all {{n}} rows here"
+    }
+  },
+  "artifacts.hideRows": {
+    "value": "Hide the rows"
+  },
+  "artifacts.rowsOf": {
+    "value": "Rows of {{title}}"
+  },
   "artifacts.trash": {
     "value": "Trash"
   },

@@ -24,6 +24,7 @@ import { PollCard } from "@/components/blocks/PollCard";
 import { MenuEntries } from "@/components/DesktopMenus";
 import { LiveCover } from "@/components/live/LiveCover";
 import { useOpenLive } from "@/components/live/open";
+import { TableRows } from "@/components/live/spreadsheet/TableRows";
 import { useOrg } from "@/components/org-context";
 import { canCopyImage, contextMenuHandler, copyImage, type MenuEntry } from "@/lib/context-menu";
 import { Markdown } from "@/lib/markdown";
@@ -178,6 +179,18 @@ export function ArtifactCard({
   const content = a.content;
   if (compact && content.kind !== "file")
     return tile({ icon: KIND_ICON[a.kind], meta: metaOf(t, content), cover: null, quick: "menu" });
+  // A server's table saved to see inline (its link carries how many rows): its card, and all its rows on a tap.
+  if (content.kind === "spreadsheet" && typeof ref.rows === "number" && typeof ref.version === "number")
+    return (
+      <>
+        {tile({
+          icon: KIND_ICON[a.kind],
+          meta: metaOf(t, content),
+          cover: <LiveCover content={content} fileId={a.id} size="tile" />,
+        })}
+        <TableRows fileId={a.id} version={ref.version} rows={ref.rows} title={a.title} />
+      </>
+    );
   if (
     content.kind === "document" ||
     content.kind === "spreadsheet" ||

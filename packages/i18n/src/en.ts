@@ -15083,6 +15083,12 @@ export const en = {
     deleteManyTitle_other: "Move {{count}} files to the trash?",
     purged: "It was in the trash for more than 30 days, so it can't be restored.",
     removedFile: "File removed",
+    /** A table an agent saved from a server, on its card: its rows open in the conversation, read-only (ADR 0901). */
+    showRows_one: "Show the {{n}} row here",
+    showRows_other: "Show all {{n}} rows here",
+    hideRows: "Hide the rows",
+    /** The box that holds them, for a screen reader. */
+    rowsOf: "Rows of {{title}}",
     trash: "Trash",
     trashTitle: "Drive trash",
     trashEmpty: "The trash is empty.",

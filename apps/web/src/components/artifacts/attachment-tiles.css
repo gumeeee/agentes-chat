@@ -333,4 +333,36 @@
       transition: none;
     }
   }
+  /* A server's table with its rows to see (TableRows): still the lone tile's size, the rows a full line under it. */
+  .artifact-cards > .artifact-tile:first-child:has(+ .table-rows:last-child) {
+    --tile-w: 320px;
+    --tile-cover: 180px;
+  }
+  .table-rows {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+  /* A box of its own height: the grid scrolls inside it (rows, and the columns past a narrow phone), its scroller keeps
+     its overscroll to itself (sheet.css), and the conversation scrolls past the box. */
+  .table-rows__box {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    height: min(60vh, 520px);
+    min-height: 320px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--pane);
+  }
+  .table-rows__box:has(> .error-state) {
+    height: auto;
+    min-height: 0;
+  }
+  .table-rows__sheet {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
 }

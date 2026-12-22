@@ -14865,6 +14865,12 @@ export const ptBR = {
     deleteManyTitle_other: "Mover {{count}} arquivos para a lixeira?",
     purged: "Passou de 30 dias na lixeira, então não dá mais para restaurar.",
     removedFile: "Arquivo removido",
+    /** A table an agent saved from a server, on its card: its rows open in the conversation, read-only (ADR 0901). */
+    showRows_one: "Ver a {{n}} linha aqui",
+    showRows_other: "Ver as {{n}} linhas aqui",
+    hideRows: "Fechar as linhas",
+    /** The box that holds them, for a screen reader. */
+    rowsOf: "Linhas de {{title}}",
     trash: "Lixeira",
     trashTitle: "Lixeira do Drive",
     trashEmpty: "A lixeira está vazia.",
