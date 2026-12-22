@@ -14,7 +14,9 @@ import type { WorkbookViewProps } from "@/components/live/spreadsheet";
 mock.module("../src/components/live/spreadsheet/WorkbookView", () => ({
   WorkbookView: (props: WorkbookViewProps) => {
     const sheet = props.workbook.sheets[0];
-    const last = sheet?.cells.filter((c) => c.r === Math.max(...sheet.cells.map((x) => x.r)));
+    // The last row found once: a max inside the filter would cost cells² (33,000² here) on every render.
+    const lastRow = sheet?.cells.reduce((max, c) => Math.max(max, c.r), -1);
+    const last = sheet?.cells.filter((c) => c.r === lastRow);
     return (
       <div data-testid="workbook">
         <span data-testid="size">{`${sheet?.rows ?? 0}x${new Set(sheet?.cells.map((c) => c.c)).size}`}</span>
