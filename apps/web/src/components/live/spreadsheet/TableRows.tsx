@@ -62,20 +62,20 @@ export function TableRows({
   const workbook = useMemo(() => (loaded ? workbookOf(loaded.state) : null), [loaded]);
   return (
     <div className="table-rows">
-      <Button
-        size="sm"
-        aria-expanded={open}
-        aria-controls={boxId}
-        loading={open && query.isFetching && !workbook}
-        onClick={() => setOpen((was) => !was)}
-      >
+      <Button size="sm" aria-expanded={open} aria-controls={boxId} onClick={() => setOpen((was) => !was)}>
         <Icon name={KIND_ICON.spreadsheet} />
         {open
           ? t("artifacts.hideRows")
           : t("artifacts.showRows", { count: rows, n: new Intl.NumberFormat(i18n.language).format(rows) })}
       </Button>
+      {/* The wait shows in the box, not on the button: a loading button is disabled and drops the keyboard's focus. */}
       {open && (
-        <section id={boxId} className="table-rows__box" aria-label={t("artifacts.rowsOf", { title })}>
+        <section
+          id={boxId}
+          className="table-rows__box"
+          aria-label={t("artifacts.rowsOf", { title })}
+          aria-busy={(query.isFetching && !workbook) || undefined}
+        >
           {query.isError ? (
             <ErrorState error={query.error} onRetry={() => void query.refetch()} />
           ) : workbook ? (

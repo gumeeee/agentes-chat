@@ -53,7 +53,8 @@ function fill(doc: Parameters<typeof sheetIds>[0]) {
   setValues(doc, { sheet: id, row: 0, col: 0 }, [header, ...body], sheetLocale("en-US"), SYSTEM);
 }
 
-async function setup(fail?: InstanceType<typeof ApiError>) {
+/** `fail`: the read's error; `gate`: the read answers only once it settles, so the wait can be seen. */
+async function setup(fail?: InstanceType<typeof ApiError>, gate?: Promise<void>) {
   const state = seedState();
   const api = createFakeApi(state);
   const live = fakeLiveOf.get(api);
@@ -64,6 +65,7 @@ async function setup(fail?: InstanceType<typeof ApiError>) {
   const read = api.live.state.bind(api.live);
   api.live.state = (async (orgId: string, fileId: string, version?: number) => {
     reads.push(version);
+    await gate;
     if (fail) throw fail;
     return read(orgId, fileId, version);
   }) as typeof api.live.state;
@@ -73,11 +75,12 @@ async function setup(fail?: InstanceType<typeof ApiError>) {
 async function show(
   api: Awaited<ReturnType<typeof setup>>["api"],
   ref: Parameters<typeof ArtifactCard>[0]["artifact"],
+  compact = false,
 ) {
   await renderPage(
     <div className="artifact-cards">
       <ArtifactViewerProvider>
-        <ArtifactCard artifact={ref} />
+        <ArtifactCard artifact={ref} compact={compact} />
       </ArtifactViewerProvider>
     </div>,
     { api, org: true },
@@ -147,6 +150,28 @@ describe("a server's table on a message: all its rows in the conversation", () =
     await waitFor(() => expect(document.querySelector(".error-state")).toBeTruthy());
     expect(screen().queryByTestId("workbook")).toBeNull();
     expect(document.querySelector(".error-state")?.textContent).toContain("Você não tem permissão para isso.");
+  });
+
+  test("opened from the keyboard, the focus stays on the button while the rows load: the box shows the wait", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    const { api, file } = await setup(undefined, gate);
+    await show(api, { id: file.id, version: file.version, title: "Pausados", rows: ROWS });
+    const button = toggle() as HTMLButtonElement;
+    button.focus();
+    // Enter and Space on a focused button are its click.
+    await click(button);
+    await settle(2);
+    // A disabled button drops the focus to the page (WCAG 2.4.3): it stays enabled, and the box says it is busy.
+    expect(button.disabled).toBe(false);
+    expect(document.activeElement).toBe(button);
+    expect(document.querySelector(".table-rows__box")?.getAttribute("aria-busy")).toBe("true");
+    release();
+    await settle(6);
+    await waitFor(() => screen().getByTestId("workbook"));
+    expect(document.activeElement).toBe(button);
   });
 
   test("a card without rows is today's: no button, nothing read", async () => {
