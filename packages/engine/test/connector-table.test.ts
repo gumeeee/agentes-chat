@@ -479,6 +479,14 @@ describe("a table to see inline: the reply's link says how many rows it holds", 
     absorbToolData(newer, { artifact: { id: "f1", version: 2, title: "Anúncios pausados" } });
     expect(newer.artifacts).toEqual([{ id: "f1", version: 2, title: "Anúncios pausados" }]);
   });
+
+  test("an older version shared after a newer one leaves the newer on the reply, with its rows", () => {
+    const table = { id: "f1", version: 2, title: "Anúncios pausados", rows: 3_000 };
+    const later: ToolSideEffects = {};
+    absorbToolData(later, { artifacts: [table] });
+    absorbToolData(later, { artifact: { id: "f1", version: 1, title: "Anúncios pausados" } });
+    expect(later.artifacts).toEqual([table]);
+  });
 });
 
 test("without the key nothing changes: no file, and the result is the server's text as it came", async () => {

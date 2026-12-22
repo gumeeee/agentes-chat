@@ -109,6 +109,37 @@ describe("a server's table on a message: all its rows in the conversation", () =
     expect(within(grid).getByTestId("size").textContent).toBe(`${ROWS + 1}x${COLS}`);
     expect(within(grid).getByTestId("last").textContent).toContain(`MLB-FAKE-${ROWS}`);
     expect(button.getAttribute("aria-expanded")).toBe("true");
+    // A screen reader finds the rows as a region named after the table, the one the button controls.
+    const region = screen().getByRole("region", { name: "Linhas de Pausados" });
+    expect(region.contains(grid)).toBe(true);
+    expect(button.getAttribute("aria-controls")).toBe(region.id);
+  });
+
+  test("while the version is read the box shows a placeholder and no grid; the rows then take its place", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    const { api, file } = await setup(undefined, gate);
+    await show(api, { id: file.id, version: file.version, title: "Pausados", rows: ROWS });
+    await click(toggle() as HTMLElement);
+    await settle(2);
+    const box = document.querySelector(".table-rows__box") as HTMLElement;
+    expect(box.querySelector(".loading-page")).toBeTruthy();
+    expect(screen().queryByTestId("workbook")).toBeNull();
+    release();
+    await settle(6);
+    await waitFor(() => screen().getByTestId("workbook"));
+    expect(box.querySelector(".loading-page")).toBeNull();
+    expect(box.getAttribute("aria-busy")).toBeNull();
+  });
+
+  test("a compact card (a reply with a picture or a video) has no button and reads nothing", async () => {
+    const { api, file, reads } = await setup();
+    await show(api, { id: file.id, version: file.version, title: "Pausados", rows: ROWS }, true);
+    expect(toggle()).toBeNull();
+    expect(document.querySelector(".table-rows")).toBeNull();
+    expect(reads).toEqual([]);
   });
 
   test("it closes and opens again without reading the file twice", async () => {
