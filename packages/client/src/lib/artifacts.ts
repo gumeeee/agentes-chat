@@ -84,9 +84,12 @@ export function artifactRefs(meta: Record<string, unknown> | undefined): Artifac
   for (const r of list) {
     if (!r || typeof r !== "object" || typeof r.id !== "string") continue;
     if (typeof r.version !== "number" && r.deleted !== true && !isLiveFileKind(r.kind)) continue;
-    const seen = byId.get(r.id) as { version?: number } | undefined;
-    // Same file again: the newer version wins, in the first one's place.
-    if (!seen || (typeof r.version === "number" && r.version >= (seen.version ?? 0))) byId.set(r.id, r as ArtifactRef);
+    const seen = byId.get(r.id) as ArtifactRef | undefined;
+    // Same file again: the newer version wins, in the first one's place. The same version keeps a server table's row
+    // count (ADR 0901 §8), which belongs to that version only.
+    if (!seen || (typeof r.version === "number" && r.version > (seen.version ?? 0))) byId.set(r.id, r as ArtifactRef);
+    else if (typeof r.version === "number" && r.version === seen.version)
+      byId.set(r.id, { ...(r as ArtifactRef), ...(seen.rows !== undefined ? { rows: seen.rows } : {}) });
   }
   return [...byId.values()];
 }

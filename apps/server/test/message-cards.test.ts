@@ -180,3 +180,32 @@ test("the page also brings its attached files' details and its approval cards, a
   const theirs = await member(`${base}/approvals/${approvalId}`);
   expect(seen.cards.approvals.map((a) => a.id)).toEqual(theirs.status === 200 ? [approvalId] : []);
 });
+
+test("a file's link keeps a server table's row count as it was written (ADR 0901 §8); an older link reads as before", async () => {
+  const owner = browser(t);
+  await signUp(owner, "owner@example.com");
+  const { orgId, channelId, agentId } = await seedOrg(owner);
+  const actor = { type: "agent" as const, agentId, channelId };
+  const file = await createArtifact(t.engine.artifacts, actor, orgId, {
+    title: "Anúncios pausados",
+    channelId,
+    content: { kind: "document", markdown: "# Anúncios" },
+  });
+  const inline = { id: file.id, version: file.version, title: file.title, rows: 3_000 };
+  const older = { id: file.id, version: file.version, title: file.title };
+  for (const link of [inline, older])
+    await insertMessage(t.db, {
+      orgId,
+      channelId,
+      author: { type: "agent", agentId, runId: null, hop: 0, stretchId: null },
+      body: "A planilha.",
+      meta: { artifacts: [link] },
+    });
+  const { messages } = (await (
+    await owner(`/api/app/organizations/${orgId}/channels/${channelId}/messages`)
+  ).json()) as { messages: { meta: { artifacts?: unknown[] } }[] };
+  const links = messages.flatMap((m) => m.meta.artifacts ?? []);
+  expect(links).toHaveLength(2);
+  expect(links).toContainEqual(inline);
+  expect(links).toContainEqual(older);
+});

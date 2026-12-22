@@ -17,6 +17,15 @@ describe("a message's files (`meta.artifacts`)", () => {
     ]);
   });
 
+  test("a server's table keeps its row count (ADR 0901 §8): listed again at its version it stays, a newer one drops it", () => {
+    const table = { id: "t", version: 1, title: "Anúncios", rows: 3_000 };
+    expect(artifactRefs({ artifacts: [table] })).toEqual([table]);
+    expect(artifactRefs({ artifacts: [table, { id: "t", version: 1, title: "Anúncios" }] })).toEqual([table]);
+    expect(artifactRefs({ artifacts: [table, { id: "t", version: 2, title: "Anúncios" }] })).toEqual([
+      { id: "t", version: 2, title: "Anúncios" },
+    ]);
+  });
+
   test("only entries it can show", () => {
     expect(artifactRefs({ artifacts: [null, { id: 1 }, { id: "x", deleted: true, title: "x.png" }] })).toEqual([
       { id: "x", deleted: true, title: "x.png" },

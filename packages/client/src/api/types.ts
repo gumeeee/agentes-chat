@@ -4942,6 +4942,11 @@ export interface ArtifactRef {
   size?: number;
   /** A phone's recording or screenshot an agent took (ADR 0215 §18): in a code session it opens as a session tab. */
   capture?: ArtifactCapture;
+  /**
+   * A listed server's table that asked to be seen inline (ADR 0901 §8): the rows saved in this version. Its card offers
+   * to show them all in the message.
+   */
+  rows?: number;
 }
 
 /** A phone's capture (`ArtifactRef.capture`): a recording, `seconds` long, or a screenshot, and of which phone. */
