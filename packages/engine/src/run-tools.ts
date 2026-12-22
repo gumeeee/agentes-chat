@@ -277,6 +277,11 @@ export type ArtifactLink = {
   height?: number;
   /** A phone's recording or screenshot (ADR 0215 §6): in a code session it opens as one of the session's tabs. */
   capture?: ArtifactCapture;
+  /**
+   * A listed server's table that asked to be seen inline (ADR 0901 §8): the rows saved in this version, so its card
+   * offers to show them all in the message. Only for this version: a newer one of the file drops it.
+   */
+  rows?: number;
 };
 
 /**
@@ -298,7 +303,12 @@ function withArtifacts(list: ArtifactLink[] | undefined, more: ArtifactLink[]): 
     const i = out.findIndex((x) => x.id === a.id);
     if (i < 0) {
       if (out.length < REPLY_FILES_MAX) out.push(a);
-    } else if (a.version >= (out[i] as ArtifactLink).version) out[i] = a;
+    } else {
+      const was = out[i] as ArtifactLink;
+      // The same version shared again (`share_artifact` of the file a table just made) keeps its row count.
+      if (a.version > was.version) out[i] = a;
+      else if (a.version === was.version) out[i] = { ...a, ...(was.rows !== undefined ? { rows: was.rows } : {}) };
+    }
   }
   return out;
 }

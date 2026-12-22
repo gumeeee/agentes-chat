@@ -5,7 +5,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import * as Y from "yjs";
 import {
+  absorbToolData,
   type ArtifactDeps,
   CHOICES_META_KEY,
   CONFIDENTIAL_META_KEY,
@@ -13,10 +15,12 @@ import {
   connectCustomServer,
   createBlockToolSource,
   createConnectorToolSource,
+  liveSnapshotOf,
   loadHeadDoc,
   mcpSessionOver,
   PUBLISH_META_KEY,
   saveCustomTools,
+  type ToolSideEffects,
   type ToolSource,
   tolerantMcpFetch,
 } from "../src";
@@ -393,6 +397,88 @@ test("the rows live in the spreadsheet alone: not in the model's text, the run's
     expect(found.length, where).toBeGreaterThan(where === "outbox" ? -1 : 0);
     expect(JSON.stringify(found), where).not.toContain(MARKED);
   }
+});
+
+describe("a table to see inline: the reply's link says how many rows it holds", () => {
+  const COLUMNS = Array.from({ length: 11 }, (_, i) => `Coluna ${i + 1}`);
+  const wide = (count: number) => ({
+    title: "Anúncios pausados",
+    columns: COLUMNS,
+    rows: Array.from({ length: count }, (_, r) => COLUMNS.map((_, c) => (c === 0 ? `MLB-FAKE-${r + 1}` : r * 11 + c))),
+    total: count,
+  });
+  const links = async (w: Awaited<ReturnType<typeof stockWorld>>) =>
+    (await w.posts("kai")).flatMap((p) => (p.meta.artifacts as Record<string, unknown>[] | undefined) ?? []);
+
+  test("3,000 rows of 11 columns with inline: the link carries rows 3000, and its version opens as a snapshot", async () => {
+    const w = await stockWorld({ payload: { ...wide(3_000), inline: true } });
+    expect(w.files).toHaveLength(1);
+    const file = w.files[0];
+    if (!file) throw new Error("no file");
+    expect(await links(w)).toEqual([{ id: file.id, version: 1, title: "Anúncios pausados", rows: 3_000 }]);
+    // The version on the link is the one the read-only route reads (`?version=`): a snapshot of the document.
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, await liveSnapshotOf(w.f.artifactDeps, w.org.id, file.id, 1));
+    const engine = new SheetEngine(doc);
+    const sheet = spreadsheetToData(doc, engine).sheets[0] as SheetData;
+    engine.destroy();
+    doc.destroy();
+    expect(dataRows(sheet)).toBe(3_000);
+    expect(new Set(sheet.cells.map((c) => c.c)).size).toBe(11);
+    expect(valueAt(sheet, 3_000, 0)?.v).toBe("MLB-FAKE-3000");
+  });
+
+  for (const [what, extra] of [
+    ["no inline", {}],
+    ["inline false", { inline: false }],
+  ] as const)
+    test(`${what}: the link is today's, with no rows`, async () => {
+      const w = await stockWorld({ payload: { ...wide(3), ...extra } });
+      const file = w.files[0];
+      expect(await links(w)).toEqual([{ id: file?.id ?? "-", version: 1, title: "Anúncios pausados" }]);
+    });
+
+  test("an inline that is not true or false: refused whole, like a total that is not a number", async () => {
+    const w = await stockWorld({ payload: { ...wide(3), inline: "yes" } });
+    expect(w.files).toEqual([]);
+    expect(await w.cards()).toEqual([]);
+    expect(w.told).toContain("its inline must be true or false");
+  });
+
+  test("20,000 rows with inline: no file, no link, the model reads the count and why", async () => {
+    const w = await stockWorld({ payload: { ...wide(20_000), inline: true } });
+    expect(w.files).toEqual([]);
+    expect(await links(w)).toEqual([]);
+    expect(w.told).toContain("20000 rows");
+    expect(w.told).not.toContain("Planilha criada");
+  });
+
+  test("a confidential conversation with inline: no file and no rows", async () => {
+    const w = await stockWorld({});
+    const [run] = await w.runs("kai");
+    if (!run) throw new Error("no run");
+    const ctx = { ...run, db: w.db, runId: run.id, confidential: true };
+    const made = await saveServerTable(
+      { artifacts: w.f.artifactDeps },
+      ctx,
+      { serverId: "s", tool: "t" },
+      { ...wide(3), inline: true },
+    );
+    expect(made).toEqual({ note: expect.stringContaining("confidential"), data: {} });
+    expect(await w.filesNow()).toEqual([]);
+  });
+
+  test("the same file shared again in the reply: its version keeps rows, a newer version drops them", () => {
+    const table = { id: "f1", version: 1, title: "Anúncios pausados", rows: 3_000 };
+    const same: ToolSideEffects = {};
+    absorbToolData(same, { artifacts: [table] });
+    absorbToolData(same, { artifact: { id: "f1", version: 1, title: "Anúncios pausados" } });
+    expect(same.artifacts).toEqual([table]);
+    const newer: ToolSideEffects = {};
+    absorbToolData(newer, { artifacts: [table] });
+    absorbToolData(newer, { artifact: { id: "f1", version: 2, title: "Anúncios pausados" } });
+    expect(newer.artifacts).toEqual([{ id: "f1", version: 2, title: "Anúncios pausados" }]);
+  });
 });
 
 test("without the key nothing changes: no file, and the result is the server's text as it came", async () => {

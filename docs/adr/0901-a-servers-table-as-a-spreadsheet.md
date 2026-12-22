@@ -52,6 +52,12 @@ list, exactly as the system that holds it has it.
 7. A spreadsheet also downloads as a PDF (More, Download): its first sheet on landscape pages, every row and column, the
    header and "page X of Y" on each page, in the reader's language. Cells are drawn directly, never through Markdown, so a `|` in one moves
    nothing.
+8. A table may say `"inline": true` (only `true` or `false`; anything else refuses the table, as a wrong `total`
+   does). The reply's link to its file then carries `rows`, the rows counted in the spreadsheet as stored, and the
+   file's card offers to show all N rows: a tap reads that version through the read-only route (`?version=`) and
+   shows every row and column inside the message, scrolling. Nothing loads before the tap, the route checks the reader's
+   access as for opening the file, and a link without `rows` (any other spreadsheet, an older server or app) keeps
+   today's card. The same version of the file shared again in the reply keeps `rows`; a newer version drops it.
 
 ## Consequences
 
@@ -60,6 +66,8 @@ list, exactly as the system that holds it has it.
 - Listing a host now also lets it have files made, in the name of an agent that may make them. The documentation of
   `MCP_CALLER_IDENTITY` says so.
 - Each call makes a new file. Nothing is updated or replaced.
+- A link's `rows` is a fact of one version. A person who opens the file sees it as it is now; the rows in the message
+  stay the version the server sent.
 - A sheet of many narrow columns gets wider pages than A4, so that each column stays readable.
 
 ## Alternatives considered

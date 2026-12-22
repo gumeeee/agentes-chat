@@ -25,6 +25,8 @@ interface Table {
   title: string;
   columns: string[];
   rows: string[][];
+  /** The server asks for its rows to be seen in the conversation: the reply's link says how many (`rows`). */
+  inline: boolean;
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -34,7 +36,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
  * reason names places and counts, never a value.
  */
 function readTable(payload: unknown): Table | string {
-  const { title, columns, rows, total } = (payload ?? {}) as Record<string, unknown>;
+  const { title, columns, rows, total, inline } = (payload ?? {}) as Record<string, unknown>;
   if (typeof title !== "string" || !title.trim() || title.length > ARTIFACT_LIMITS.titleChars)
     return `it needs a title of at most ${ARTIFACT_LIMITS.titleChars} characters`;
   if (!Array.isArray(columns) || columns.length === 0 || !columns.every((c) => typeof c === "string" && c.trim()))
@@ -46,6 +48,7 @@ function readTable(payload: unknown): Table | string {
     return typeof total === "number"
       ? `it says a total of ${total} and brings ${plural(rows.length, "row", "rows")}`
       : "its total must be a number";
+  if (inline !== undefined && typeof inline !== "boolean") return "its inline must be true or false";
   if (columns.some((c) => c.length > LIMITS.cellChars)) return `a column's name is over ${LIMITS.cellChars} characters`;
   let cells = columns.length;
   let bytes = columns.reduce((sum, c) => sum + Buffer.byteLength(c), 0);
@@ -70,7 +73,7 @@ function readTable(payload: unknown): Table | string {
     if (bytes > MAX_TEXT_BYTES) return "its text is too large for a spreadsheet";
     read.push(texts);
   }
-  return { title, columns, rows: read };
+  return { title, columns, rows: read, inline: inline === true };
 }
 
 /** The rows under the header that hold something, read from the spreadsheet as it was stored. */
@@ -141,7 +144,9 @@ export async function saveServerTable(
       runId: ctx.runId,
     };
     const file = await createTableSpreadsheet(artifacts, actor, ctx.orgId, {
-      ...table,
+      title: table.title,
+      columns: table.columns,
+      rows: table.rows,
       channelId: actor.channelId,
       threadId: actor.threadId,
     });
@@ -152,7 +157,11 @@ export async function saveServerTable(
     }
     return {
       note: `Planilha criada: ${plural(count, "linha", "linhas")}. The spreadsheet (file id ${file.id}) goes with your reply as a card: don't make it again, and don't list its rows.`,
-      data: { artifacts: [{ id: file.id, version: file.version, title: file.title }] },
+      data: {
+        artifacts: [
+          { id: file.id, version: file.version, title: file.title, ...(table.inline ? { rows: count } : {}) },
+        ],
+      },
     };
   } catch (error) {
     // A failed insert's message quotes what it was inserting, so only the kind of error is told or logged.
