@@ -1003,6 +1003,8 @@ export async function buildRunContext(
   const rootIsTrigger = run.threadRootId === trigger.id;
   // Asked in the main timeline: the run answers there, not in a thread, unless its channel replies in threads (ADR 0214).
   const flat = rootIsTrigger && !run.replyInThread;
+  // Reads only its own conversation in a channel: the channel's last minutes, no work elsewhere, and in the main
+  // timeline no recent actions of others (its thread's own still count).
   const ownHere = options.ownConversation === true && channel.kind === "channel";
   const heldElsewhere = run.background ? null : heldHere(db, run).catch(() => null);
   const surface = surfaceOn();
@@ -1228,9 +1230,10 @@ export async function buildRunContext(
         (select r.id from agent_runs r
           where r.org_id = ${run.orgId}::uuid and r.channel_id = ${run.channelId}::uuid and r.id <> ${run.id}::uuid
             ${channel.kind !== "channel" ? sql`` : sql`and ${sameConversation}`}
+            ${ownHere && flat ? sql`and false` : sql``}
           order by r.created_at desc limit ${RECENT_RUNS_READ})
         ${
-          channel.kind === "channel" && quotedId
+          channel.kind === "channel" && quotedId && !(ownHere && flat)
             ? sql`union select q.agent_run_id from messages q where q.id = ${quotedId}::uuid and q.org_id = ${run.orgId}::uuid
                 and q.agent_run_id is not null`
             : sql``
@@ -1240,7 +1243,7 @@ export async function buildRunContext(
         join channels c on c.id = r.channel_id
         where r.org_id = ${run.orgId}::uuid and r.agent_id = ${agent.id}::uuid
           and r.created_at > now() - interval '14 days'
-          and ${workedFor && !options.routine && !background ? sql`true` : sql`false`}
+          and ${workedFor && !options.routine && !background && !ownHere ? sql`true` : sql`false`}
           and not (r.channel_id = ${run.channelId}::uuid
             ${channel.kind !== "channel" ? sql`` : sql`and ${sameConversation}`})
           and exists (select 1 from channel_members m

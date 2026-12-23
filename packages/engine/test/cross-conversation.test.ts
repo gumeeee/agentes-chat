@@ -563,4 +563,28 @@ describe("an agent that reads only its own conversation in a channel", () => {
     expect(history(listed)).not.toBe(history(before));
     expect(listed.stats.earlierCut).toBe(false);
   });
+
+  test("in a channel it leaves out its work elsewhere, and in the main timeline the channel's recent actions", async () => {
+    const { dm, root } = await fullSetup();
+    const here = "# Recent actions in this channel";
+    const inThisThread = "# Recent actions in this thread";
+    const elsewhere = "# Your recent work with ana in other conversations";
+    const own = { ...opts, ownConversation: true };
+    const main = (await ask(f.general.id, "@dev manda o pdf")).run;
+    const inThread = (await ask(f.general.id, "@dev e no fio?", root.id)).run;
+    const inDm = (await ask(dm.id, "e no privado?")).run;
+    const mainText = systemText((await buildRunContext(f.db, main, f.agent, own)).system);
+    expect(mainText).not.toContain(here);
+    expect(mainText).not.toContain(elsewhere);
+    const threadText = systemText((await buildRunContext(f.db, inThread, f.agent, own)).system);
+    expect(threadText).toContain(inThisThread);
+    expect(threadText).not.toContain(elsewhere);
+    const dmText = systemText((await buildRunContext(f.db, inDm, f.agent, own)).system);
+    expect(dmText).toContain("# Recent actions in this DM");
+    expect(dmText).toContain(elsewhere);
+    // An agent outside the list keeps both.
+    const outsideText = systemText((await buildRunContext(f.db, inThread, f.agent, opts)).system);
+    expect(outsideText).toContain(inThisThread);
+    expect(outsideText).toContain(elsewhere);
+  });
 });
