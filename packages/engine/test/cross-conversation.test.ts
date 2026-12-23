@@ -602,4 +602,39 @@ describe("an agent that reads only its own conversation in a channel", () => {
       expect(systemText((await buildRunContext(f.db, run, f.agent, opts)).system)).toContain(pdf);
     }
   });
+
+  test("a question in the main timeline that quotes an agent's reply leaves out what that reply's run did", async () => {
+    await fullSetup();
+    const [reply] = await f.db
+      .select()
+      .from(schema.messages)
+      .where(
+        sql`${schema.messages.channelId} = ${f.general.id} and ${schema.messages.threadId} is null
+          and ${schema.messages.agentRunId} is not null`,
+      );
+    if (!reply) throw new Error("no agent reply");
+    const msg = await postPersonMessage({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, f.general.id, {
+      body: "@dev manda esse em pdf",
+      replyTo: reply.id,
+    });
+    const [run] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.triggerMessageId, msg.id));
+    if (!run) throw new Error("no run");
+    const here = "# Recent actions in this channel";
+    const own = systemText((await buildRunContext(f.db, run, f.agent, { ...opts, ownConversation: true })).system);
+    expect(own).not.toContain(here);
+    expect(systemText((await buildRunContext(f.db, run, f.agent, opts)).system)).toContain(here);
+  });
+
+  test("a full window still sets no earlier cut: only a long thread does", async () => {
+    f = await setup();
+    for (let i = 0; i < 40; i++) await say(f.general.id, `canal antigo ${i}`, ago((60 - i) * MIN));
+    for (let i = 0; i < 35; i++) await say(f.general.id, `canal recente ${i}`, ago(9 * MIN - i * 10_000));
+    const { run } = await ask(f.general.id, "@dev resume");
+    const opts = { maxMessages: 30, toolsAvailable: true };
+    const own = await buildRunContext(f.db, run, f.agent, { ...opts, ownConversation: true });
+    expect(history(own)).toContain("canal recente 34");
+    expect(history(own)).not.toContain("canal antigo");
+    expect(own.stats.earlierCut).toBe(false);
+    expect((await buildRunContext(f.db, run, f.agent, opts)).stats.earlierCut).toBe(true);
+  });
 });

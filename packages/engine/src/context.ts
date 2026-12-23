@@ -3178,11 +3178,6 @@ function unreachedLine(meta: Record<string, unknown> | undefined, canAdd: boolea
 export const HISTORY_ANCHOR_WINDOW = 12;
 const ANCHOR_EVERY = 5;
 
-/**
- * Where a history cut at its oldest end starts (an index into `ids`, oldest first): the first of the
- * `HISTORY_ANCHOR_WINDOW` oldest messages whose id marks an anchor (about one in `ANCHOR_EVERY`), else the first.
- * As messages come and the window slides, it starts at the same message until that one leaves the window.
- */
 /** How far back in a channel an agent that reads only its own conversation reads, before the question. */
 export const OWN_CONVERSATION_WINDOW_MINUTES = 10;
 
@@ -3194,6 +3189,11 @@ export function ownConversationFor(handles: string, handle: string): boolean {
   return handles.split(",").some((h) => h.trim() === handle);
 }
 
+/**
+ * Where a history cut at its oldest end starts (an index into `ids`, oldest first): the first of the
+ * `HISTORY_ANCHOR_WINDOW` oldest messages whose id marks an anchor (about one in `ANCHOR_EVERY`), else the first.
+ * As messages come and the window slides, it starts at the same message until that one leaves the window.
+ */
 export function historyStart(ids: string[]): number {
   return Math.max(0, ids.slice(0, HISTORY_ANCHOR_WINDOW).findIndex(isAnchor));
 }
