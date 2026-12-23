@@ -587,4 +587,19 @@ describe("an agent that reads only its own conversation in a channel", () => {
     expect(outsideText).toContain(inThisThread);
     expect(outsideText).toContain(elsewhere);
   });
+
+  test("the line on sharing a document's PDF goes for a listed agent, in any conversation; the rest of it stays", async () => {
+    f = await setup();
+    const pdf = 'When someone asks for a PDF of a document, share it: its card has "Download PDF".';
+    const rest = "To post in another channel, use `post_message`";
+    const opts = { maxMessages: 30, toolsAvailable: true };
+    const dm = await openDm(f.db, f.owner.id, f.org.id, { agentId: f.agent.id });
+    const runs = [(await ask(f.general.id, "@dev manda o pdf")).run, (await ask(dm.id, "manda o pdf")).run];
+    for (const run of runs) {
+      const own = systemText((await buildRunContext(f.db, run, f.agent, { ...opts, ownConversation: true })).system);
+      expect(own).not.toContain(pdf);
+      expect(own).toContain(rest);
+      expect(systemText((await buildRunContext(f.db, run, f.agent, opts)).system)).toContain(pdf);
+    }
+  });
 });
