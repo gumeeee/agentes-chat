@@ -551,6 +551,12 @@ export const envVars = {
     description: "How many recent channel (or thread) messages are included in an agent's context.",
     section: "Agents",
   },
+  AGENT_OWN_CONVERSATION_HANDLES: {
+    schema: z.string().default(""),
+    description:
+      "Comma-separated agent handles that, in a channel, read only their own conversation: the channel's last 10 minutes before the question (or its thread's root), without their recent actions elsewhere. Empty: every agent reads as before.",
+    section: "Agents",
+  },
   AGENT_MAX_HOPS: {
     schema: z.coerce.number().int().min(1).max(500).default(100),
     description:

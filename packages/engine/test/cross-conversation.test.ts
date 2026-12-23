@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { schema, sql } from "@agenteschat/db";
+import { eq, schema, sql } from "@agenteschat/db";
 import type { ModelRequest } from "@agenteschat/providers";
 import { systemText } from "@agenteschat/providers";
 import {
   addChannelMember,
+  buildRunContext,
   consolidateItem,
   consolidateOrg,
   createArtifact,
@@ -11,7 +12,9 @@ import {
   drainOutbox,
   listArtifacts,
   listMessages,
+  OLDER_MESSAGES_NOTE,
   openDm,
+  ownConversationFor,
   peopleAllIn,
   postPersonMessage,
   requesterSharedChannels,
@@ -372,5 +375,192 @@ describe("list_artifacts for agents", () => {
     );
     expect(out?.content).toContain(`${report.id} "Relatório de visitas" (document, v1,`);
     expect(out?.content).toContain("from: here; created by @dev");
+  });
+});
+
+describe("an agent that reads only its own conversation in a channel", () => {
+  const MIN = 60_000;
+  const ago = (ms: number) => new Date(Date.now() - ms);
+  // Ids that are never an anchor (`historyStart`), so the cap alone decides what is kept.
+  const plainId = () => `${crypto.randomUUID().slice(0, -6)}000001`;
+  const say = (channelId: string, body: string, createdAt: Date, threadId?: string) =>
+    f.db.insert(schema.messages).values({
+      id: plainId(),
+      orgId: f.org.id,
+      channelId,
+      threadId: threadId ?? null,
+      authorType: "person",
+      authorUserId: f.owner.id,
+      body,
+      createdAt,
+    });
+  const moveTo = (messageId: string, createdAt: Date) =>
+    f.db.update(schema.messages).set({ createdAt }).where(eq(schema.messages.id, messageId));
+  const ask = async (channelId: string, body: string, threadId?: string) => {
+    const msg = await postPersonMessage({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, channelId, {
+      body,
+      ...(threadId ? { threadId } : {}),
+    });
+    const [run] = await f.db.select().from(schema.agentRuns).where(eq(schema.agentRuns.triggerMessageId, msg.id));
+    if (!run) throw new Error("no run");
+    return { msg, run };
+  };
+  const history = (ctx: { messages: unknown }) => JSON.stringify(ctx.messages);
+
+  test("the list is read whole names only, comma separated and trimmed", () => {
+    expect(ownConversationFor("", "dev")).toBe(false);
+    expect(ownConversationFor("dev", "dev")).toBe(true);
+    expect(ownConversationFor(" ops , dev ", "dev")).toBe(true);
+    // A handle that is only part of a listed one is not listed.
+    expect(ownConversationFor("devops", "dev")).toBe(false);
+    expect(ownConversationFor("devops, ops", "dev")).toBe(false);
+  });
+
+  test("main timeline: the channel's last 10 minutes before the question, nothing older", async () => {
+    f = await setup();
+    await say(f.general.id, "mensagem de vinte minutos", ago(20 * MIN));
+    await say(f.general.id, "mensagem de dois minutos", ago(2 * MIN));
+    const { run } = await ask(f.general.id, "@dev e agora?");
+    const own = await buildRunContext(f.db, run, f.agent, { maxMessages: 30, ownConversation: true });
+    expect(history(own)).toContain("mensagem de dois minutos");
+    expect(history(own)).not.toContain("mensagem de vinte minutos");
+    expect(history(own)).toContain("@dev e agora?");
+    // Without the option the whole channel stays.
+    const all = await buildRunContext(f.db, run, f.agent, { maxMessages: 30 });
+    expect(history(all)).toContain("mensagem de vinte minutos");
+  });
+
+  test("question in a thread: the window counts from the thread's root, and the thread is read whole", async () => {
+    f = await setup();
+    const root = await postPersonMessage({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, f.general.id, {
+      body: "raiz do fio",
+    });
+    await moveTo(root.id, ago(30 * MIN));
+    await say(f.general.id, "canal cinco minutos antes da raiz", ago(35 * MIN));
+    await say(f.general.id, "canal vinte minutos antes da raiz", ago(50 * MIN));
+    await say(f.general.id, "resposta antiga no fio", ago(29 * MIN), root.id);
+    const { run } = await ask(f.general.id, "@dev continua daqui", root.id);
+    const own = await buildRunContext(f.db, run, f.agent, { maxMessages: 30, ownConversation: true });
+    expect(history(own)).toContain("canal cinco minutos antes da raiz");
+    expect(history(own)).not.toContain("canal vinte minutos antes da raiz");
+    expect(history(own)).toContain("raiz do fio");
+    expect(history(own)).toContain("resposta antiga no fio");
+    expect(history(own)).toContain("@dev continua daqui");
+  });
+
+  test("a run picked up later still reads its own conversation: the window counts from the question, not now", async () => {
+    f = await setup();
+    const { msg, run } = await ask(f.general.id, "@dev pergunta antiga");
+    await moveTo(msg.id, ago(15 * MIN));
+    await say(f.general.id, "cinco minutos antes da pergunta", ago(20 * MIN));
+    await say(f.general.id, "quinze minutos antes da pergunta", ago(30 * MIN));
+    const own = await buildRunContext(f.db, run, f.agent, { maxMessages: 30, ownConversation: true });
+    expect(history(own)).toContain("cinco minutos antes da pergunta");
+    expect(history(own)).not.toContain("quinze minutos antes da pergunta");
+  });
+
+  test("a direct conversation stays as it is: old messages, and older ones left out still count as cut", async () => {
+    f = await setup();
+    const dm = await openDm(f.db, f.owner.id, f.org.id, { agentId: f.agent.id });
+    for (let i = 0; i < 40; i++) await say(dm.id, `dm antiga ${i}`, ago((60 - i) * MIN));
+    await say(dm.id, "dm de vinte minutos", ago(20 * MIN));
+    const { run } = await ask(dm.id, "e aquilo?");
+    const own = await buildRunContext(f.db, run, f.agent, { maxMessages: 30, ownConversation: true });
+    expect(history(own)).toContain("dm de vinte minutos");
+    expect(own.stats.earlierCut).toBe(true);
+    const all = await buildRunContext(f.db, run, f.agent, { maxMessages: 30 });
+    expect(history(own)).toBe(history(all));
+  });
+
+  test("messages left out by the window are not 'earlier messages'; a long thread still is", async () => {
+    f = await setup();
+    for (let i = 0; i < 40; i++) await say(f.general.id, `canal antigo ${i}`, ago((60 - i) * MIN));
+    const { run } = await ask(f.general.id, "@dev resume");
+    const opts = { maxMessages: 30, toolsAvailable: true };
+    const own = await buildRunContext(f.db, run, f.agent, { ...opts, ownConversation: true });
+    expect(own.stats.earlierCut).toBe(false);
+    expect(systemText(own.system)).not.toContain(OLDER_MESSAGES_NOTE);
+    expect(history(own)).not.toContain("canal antigo");
+    const all = await buildRunContext(f.db, run, f.agent, opts);
+    expect(all.stats.earlierCut).toBe(true);
+
+    // A thread longer than the history is cut by its own length, window or not.
+    const root = await postPersonMessage({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, f.general.id, {
+      body: "fio comprido",
+    });
+    for (let i = 0; i < 31; i++) await say(f.general.id, `no fio ${i}`, ago((31 - i) * 1000), root.id);
+    const { run: inThread } = await ask(f.general.id, "@dev e no fio?", root.id);
+    const thread = await buildRunContext(f.db, inThread, f.agent, { ...opts, ownConversation: true });
+    expect(thread.stats.earlierCut).toBe(true);
+  });
+
+  // Every part the option takes away is there: old channel messages, the channel's recent actions, this agent's work
+  // elsewhere, the period summary's trigger (`earlierCut`) and the line on PDFs.
+  const fullSetup = async () => {
+    f = await setup({
+      artifactTools: true,
+      reply: (req: ModelRequest) => {
+        const last = JSON.stringify(req.messages.at(-1)?.content);
+        if (last.includes("tool_result")) return { chunks: ["Pronto."] };
+        const made = /monta (relatorio [a-z]+)/.exec(last)?.[1];
+        if (made)
+          return {
+            chunks: [],
+            toolUses: [{ name: "create_artifact", input: { title: made, kind: "document", markdown: "# 1" } }],
+          };
+        return { chunks: ["ok"] };
+      },
+    });
+    const deps = { db: f.db, pubsub: f.pubsub };
+    const dm = await openDm(f.db, f.owner.id, f.org.id, { agentId: f.agent.id });
+    await postPersonMessage(deps, f.owner.id, f.org.id, dm.id, { body: "monta relatorio privado" });
+    await drainOutbox(f.db, f.handlers);
+    await postPersonMessage(deps, f.owner.id, f.org.id, f.general.id, { body: "@dev monta relatorio canal" });
+    await drainOutbox(f.db, f.handlers);
+    const root = await postPersonMessage(deps, f.owner.id, f.org.id, f.general.id, { body: "abre um fio" });
+    await postPersonMessage(deps, f.owner.id, f.org.id, f.general.id, {
+      body: "@dev monta relatorio fio",
+      threadId: root.id,
+    });
+    await drainOutbox(f.db, f.handlers);
+    for (let i = 0; i < 40; i++) await say(f.general.id, `canal antigo ${i}`, ago((60 - i) * MIN));
+    return { dm, root };
+  };
+  const opts = { maxMessages: 30, toolsAvailable: true };
+
+  test("an agent outside the list, or an empty list, gets the same context as before, byte for byte", async () => {
+    const { dm, root } = await fullSetup();
+    const main = await ask(f.general.id, "@dev manda o pdf");
+    const before = await buildRunContext(f.db, main.run, f.agent, opts);
+    // What this setup holds, so the comparison is not empty.
+    const text = systemText(before.system);
+    expect(text).toContain("# Recent actions in this channel");
+    expect(text).toContain("# Your recent work with ana in other conversations");
+    expect(text).toContain('When someone asks for a PDF of a document, share it: its card has "Download PDF".');
+    expect(before.stats.earlierCut).toBe(true);
+    expect(history(before)).toContain("canal antigo");
+    const same = async (run: Parameters<typeof buildRunContext>[1], handles: string) => {
+      const was = await buildRunContext(f.db, run, f.agent, opts);
+      const now = await buildRunContext(f.db, run, f.agent, {
+        ...opts,
+        ownConversation: ownConversationFor(handles, f.agent.handle),
+      });
+      expect(systemText(now.system)).toBe(systemText(was.system));
+      expect(history(now)).toBe(history(was));
+      expect(now.stats.earlierCut).toBe(was.stats.earlierCut);
+    };
+    // "dev" is outside "devops": only part of a listed handle.
+    const inThread = (await ask(f.general.id, "@dev e no fio?", root.id)).run;
+    const inDm = (await ask(dm.id, "e no privado?")).run;
+    for (const handles of ["", "devops", " ops , devops "]) {
+      for (const run of [main.run, inThread, inDm]) await same(run, handles);
+    }
+    // Control: the listed agent gets a different context from the same setup.
+    const listed = await buildRunContext(f.db, main.run, f.agent, {
+      ...opts,
+      ownConversation: ownConversationFor("ops, dev", f.agent.handle),
+    });
+    expect(history(listed)).not.toBe(history(before));
+    expect(listed.stats.earlierCut).toBe(false);
   });
 });

@@ -227,6 +227,7 @@ import {
   getChannelCached,
   isComputerTurnBlock,
   lastRoutineRun,
+  ownConversationFor,
   restatesReaction,
   sessionPartsKey,
   stableFirst,
@@ -636,6 +637,8 @@ export interface EngineDeps {
   /** Overrides the model's context window from the catalog (tests). */
   contextWindowTokens?: number;
   contextMessages: number;
+  /** Comma-separated handles of agents that read only their own conversation in a channel (`ownConversationFor`). */
+  ownConversationHandles?: string;
   /** Tool Gateway. Without it agents can only chat. */
   tools?: ToolGateway;
   /** Model calls one run may make (tool loops). */
@@ -3151,6 +3154,7 @@ async function executeRunInner(
     const [context, memory, wikiPages, rules] = await Promise.all([
       buildRunContext(db, run, agent, {
         maxMessages: deps.contextMessages,
+        ownConversation: ownConversationFor(deps.ownConversationHandles ?? "", agent.handle),
         toolsAvailable: tools.length > 0,
         askUser: tools.some((t) => t.name === ASK_USER_TOOL),
         react: tools.some((t) => t.name === REACT_TOOL),

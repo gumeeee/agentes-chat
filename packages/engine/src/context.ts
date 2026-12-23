@@ -856,6 +856,8 @@ export async function buildRunContext(
   agent: Agent,
   options: {
     maxMessages: number;
+    /** In a channel, read only its own conversation: the channel's last `OWN_CONVERSATION_WINDOW_MINUTES`. */
+    ownConversation?: boolean;
     toolsAvailable?: boolean;
     askUser?: boolean;
     /** The built-in `react` tool is available: acknowledge with an emoji instead of a reply. */
@@ -1001,6 +1003,7 @@ export async function buildRunContext(
   const rootIsTrigger = run.threadRootId === trigger.id;
   // Asked in the main timeline: the run answers there, not in a thread, unless its channel replies in threads (ADR 0214).
   const flat = rootIsTrigger && !run.replyInThread;
+  const ownHere = options.ownConversation === true && channel.kind === "channel";
   const heldElsewhere = run.background ? null : heldHere(db, run).catch(() => null);
   const surface = surfaceOn();
   // Also a run that posts later by itself while the conversation is on the surface: its reply is read there too.
@@ -1082,6 +1085,10 @@ export async function buildRunContext(
                 sql`${messages.threadId} is distinct from ${run.threadRootId}::uuid`,
                 postedBySql(messages, { createdAt: rootTime, id: run.threadRootId }),
                 ne(messages.id, run.threadRootId),
+                // Counted from the question (or its thread's root), not now: a run picked up later reads the same.
+                ownHere
+                  ? sql`${messages.createdAt} >= (${rootTime}) - ${OWN_CONVERSATION_WINDOW_MINUTES}::int * interval '1 minute'`
+                  : undefined,
               ),
             )
             .orderBy(desc(messages.createdAt), desc(messages.id))
@@ -1111,7 +1118,8 @@ export async function buildRunContext(
     before.splice(before.length - historyStart([...before].reverse().map((m) => m.id)));
   }
   const rangeCut = range !== null && (before.length < fetched || fetched >= Math.max(1, options.maxMessages - 1));
-  const earlierCut = threadCut || (!range && fetched >= Math.max(1, options.maxMessages - 1));
+  // What the window leaves out is not "earlier messages": no note, no period summary. A long thread still is.
+  const earlierCut = threadCut || (!range && !ownHere && fetched >= Math.max(1, options.maxMessages - 1));
   const everything: Message[] = background
     ? [trigger]
     : [...before.reverse(), ...(root ? [rangeRoot(root, range !== null)] : []), ...thread.reverse()];
@@ -3168,6 +3176,17 @@ const ANCHOR_EVERY = 5;
  * `HISTORY_ANCHOR_WINDOW` oldest messages whose id marks an anchor (about one in `ANCHOR_EVERY`), else the first.
  * As messages come and the window slides, it starts at the same message until that one leaves the window.
  */
+/** How far back in a channel an agent that reads only its own conversation reads, before the question. */
+export const OWN_CONVERSATION_WINDOW_MINUTES = 10;
+
+/**
+ * Whether an agent reads only its own conversation in a channel: its handle is one of the comma-separated
+ * `AGENT_OWN_CONVERSATION_HANDLES`, whole handles only.
+ */
+export function ownConversationFor(handles: string, handle: string): boolean {
+  return handles.split(",").some((h) => h.trim() === handle);
+}
+
 export function historyStart(ids: string[]): number {
   return Math.max(0, ids.slice(0, HISTORY_ANCHOR_WINDOW).findIndex(isAnchor));
 }
