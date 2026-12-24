@@ -3596,13 +3596,14 @@ async function executeRunInner(
     const deciders = new Set<string>();
     /** Its requests withdrawn because their need was met here (`parked-asks.ts`): what each call reads instead. */
     const moot = transcript.mootRequests ?? {};
-    /** Calls nobody decided: withdrawn as moot. Only those leave it free to stay quiet. */
-    let mootCalls = 0;
+    /** Calls nobody decided: withdrawn as moot, or run already in the step that paused. Only those let it stay quiet. */
+    let undecided = 0;
     /** Its requests settled here: the agent's runs waiting behind them on their card go next (`wakeLine`). */
     const settled: Approval[] = [];
     for (const call of transcript.pending.calls) {
       let result = call.result;
-      const mootText = moot[call.questionId ?? call.secretRequestId ?? call.waitId ?? call.approvalId ?? ""];
+      const waitedOn = call.questionId ?? call.secretRequestId ?? call.waitId ?? call.approvalId;
+      const mootText = waitedOn ? moot[waitedOn] : undefined;
       if (!result && call.secretRequestId) {
         const [request] = await db.select().from(secretRequests).where(eq(secretRequests.id, call.secretRequestId));
         if (request?.status === "delivered" || request?.status === "declined") {
@@ -3673,8 +3674,8 @@ async function executeRunInner(
         }
       }
       const line = `${call.name}${result?.isError ? " (not done)" : ""}: ${result?.content ?? ""}`;
-      if (mootText && result?.content === mootText) mootCalls++;
-      // Cut in the middle: a result in an outside envelope keeps its end and closing marker. A moot one decided nothing.
+      if (!waitedOn || (mootText && result?.content === mootText)) undecided++;
+      // Cut in the middle: a result in an outside envelope keeps its end and closing marker.
       else decided.push(truncateOutput(line, DECIDED_LINE_MAX));
       // A computer brain's call (through the bridge): its tool_use is in the brain's session, so the
       // result goes back as text in the resumed session.
@@ -3703,7 +3704,7 @@ async function executeRunInner(
     if (resumeText) appendUserText(transcript, resumeText);
     // Someone decided or answered what it waited on: it answers them now, it can't pass anymore. Not when all it waited
     // on was withdrawn as moot: nobody answered it, and what met the need may leave nothing to say.
-    if (mootCalls < transcript.pending.calls.length) transcript.answerOwed = true;
+    if (undecided < transcript.pending.calls.length) transcript.answerOwed = true;
     delete transcript.mootRequests;
     transcript.decided = decided.join("\n");
     // The last turn's verdict no longer holds a mission; a person's answer starts the extra turns over.

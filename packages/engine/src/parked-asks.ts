@@ -559,25 +559,36 @@ export const quietEnd = (run: Pick<AgentRun, "transcript">) =>
   transcriptOf(run).passListed ? "call `pass`" : "end your turn without writing anything";
 
 /**
- * A run's transcript with `requestId`'s waiting call reading `text` (`mootRequests`), free to stay quiet after it.
- * `takenOver`: the agent's own newer run here withdrew it and answers the person, so the calls it had made by then
- * are kept (`Transcript.takenOver`): woken with nothing more done, it ends without a word.
+ * The agent's own newer run here withdrew a request (`withdraw_request`) and answers the person. `settles`: what the
+ * waiting run still owed from before (someone answered an earlier question of its) is that newer run's too.
  */
-export const withMootRequest = (requestId: string, text: string, takenOver = false) => {
+export interface TakenOver {
+  settles: boolean;
+}
+
+/**
+ * A run's transcript with `requestId`'s waiting call reading `text` (`mootRequests`), free to stay quiet after it.
+ * `takenOver`: the calls it had made by then are kept (`Transcript.takenOver`): woken with nothing more done, it ends
+ * without a word. What it owed goes with it when that run `settles` it, unless a person wrote into it (`steeredBy`, read
+ * on the row as it is now): they still get their answer.
+ */
+export const withMootRequest = (requestId: string, text: string, takenOver?: TakenOver) => {
   const moot = sql`jsonb_set(jsonb_set(coalesce(${agentRuns.transcript}, '{}'::jsonb), '{mootRequests}',
     coalesce(${agentRuns.transcript}->'mootRequests', '{}'::jsonb) || jsonb_build_object(${requestId}::text, ${text}::text)),
     '{requestMoot}', 'true'::jsonb)`;
-  return takenOver
-    ? sql`jsonb_set(${moot}, '{takenOver}', coalesce(${agentRuns.transcript}->'executedCalls', '0'::jsonb))`
+  if (!takenOver) return moot;
+  const left = takenOver.settles
+    ? sql`${moot} - case when ${agentRuns.transcript}->>'steeredBy' is null then 'answerOwed' else '' end`
     : moot;
+  return sql`jsonb_set(${left}, '{takenOver}', coalesce(${agentRuns.transcript}->'executedCalls', '0'::jsonb))`;
 };
 
 /**
  * Withdraws a request of the run's that nobody needs to answer anymore (its need was met here, or the agent withdrew it
  * in another turn): its waiting call reads `text` instead of "nobody will answer" (`mootRequests`), and the run may
  * stay quiet after it (`requestMoot`). A person answering at the same moment wins: their answer is what the call reads,
- * and the run owes them one. False, with nothing withdrawn, when the run no longer waits. `takenOver`: withdrawn by the
- * agent's own newer run here (`withdraw_request`), as `withMootRequest` keeps it.
+ * and the run owes them one. False, with nothing withdrawn, when the run no longer waits. `takenOver`: as
+ * `withMootRequest` keeps it.
  */
 export async function withdrawMoot(
   deps: Pick<ParkedDeps, "db" | "pubsub">,
@@ -585,7 +596,7 @@ export async function withdrawMoot(
   request: { id: string; kind: "browser" | "desktop" | "secret" | "question" },
   text: string,
   reason: string | null,
-  takenOver = false,
+  takenOver?: TakenOver,
 ) {
   const marked = await deps.db
     .update(agentRuns)

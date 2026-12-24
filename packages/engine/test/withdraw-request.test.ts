@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { and, countQueries, eq, schema } from "@agenteschat/db";
+import { and, countQueries, eq, schema, sql } from "@agenteschat/db";
 import type { ModelRequest } from "@agenteschat/providers";
 import { systemText } from "@agenteschat/providers";
 import {
   addChannelMember,
+  answerQuestion,
   BROWSER_SCOPE,
   createAgent,
   createBrowserHandoffToolSource,
@@ -11,14 +12,20 @@ import {
   createWithdrawRequestToolSource,
   drainOutbox,
   grantScopes,
+  insertMessage,
   listMessages,
   loadReplyPolicy,
   type MachineCaller,
   type MachineStatus,
   NEW_AGENT_DEFAULTS,
   postPersonMessage,
+  resumeRunWithResult,
   type ToolContext,
+  type ToolSource,
+  withdrawMoot,
+  withMootRequest,
 } from "../src";
+import { deliverNotice } from "../src/delivery";
 import { type Fixture, setup } from "./fixtures";
 import { pairMachine } from "./machine-fixtures";
 
@@ -362,6 +369,268 @@ describe("withdraw_request", () => {
     // Only its question card: the words it wrote after waking stay unposted.
     const lines = await f.db.select().from(schema.messages).where(eq(schema.messages.authorAgentId, f.agent.id));
     expect(lines.filter((m) => !m.meta.questionId && !m.meta.notice)).toEqual([]);
+  });
+
+  /** Asks beside a call that runs at once, in the same step (a picture shown, a lookup). `then`: what it writes woken. */
+  async function askBesideAnotherCall(questions: string[], then: string) {
+    const look: ToolSource = {
+      name: "look",
+      tools: async () => [
+        {
+          name: "look",
+          description: "Looks at the deploy.",
+          scope: "",
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+          describe: () => ({ title: "Look" }),
+          execute: async () => ({ content: "Seen." }),
+        },
+      ],
+    };
+    f = await setup({
+      askUser: true,
+      toolSources: [look, createWithdrawRequestToolSource()],
+      reply: (req) => {
+        if (JSON.stringify(req.messages.at(-1)?.content).includes("Seen.")) return { chunks: [then] };
+        const why = "I need a person's answer before I go on: it decides the deploy.";
+        return {
+          chunks: [],
+          toolUses: [
+            { name: "look", input: {} },
+            ...questions.map((question) => ({ name: "ask_user", input: { why, question } })),
+          ],
+        };
+      },
+    });
+    const ask = await post("@dev deploy it");
+    await drainOutbox(f.db, f.handlers);
+    const [run] = await f.db.select().from(schema.agentRuns);
+    const paused = run?.transcript as { pending: { calls: { name: string; questionId?: string }[] } } | undefined;
+    const calls = paused?.pending.calls;
+    expect(run?.status).toBe("waiting_input");
+    expect(calls?.map((c) => c.name)).toEqual(["look", ...questions.map(() => "ask_user")]);
+    const ctx: ToolContext = {
+      db: f.db,
+      orgId: f.org.id,
+      agentId: f.agent.id,
+      runId: crypto.randomUUID(),
+      channelId: f.general.id,
+      threadRootId: ask.id,
+      triggerMessageId: ask.id,
+    };
+    const id = (n: number) => calls?.[n + 1]?.questionId ?? "";
+    return {
+      withdraw: async (n: number) => {
+        const [tool] = await createWithdrawRequestToolSource().tools(ctx);
+        expect((await tool?.execute({ id: id(n), reason: "a newer card" }, ctx))?.content).toContain("Withdrawn");
+        await drainOutbox(f.db, f.handlers);
+      },
+      answer: async (n: number, text: string) => {
+        await answerQuestion({ db: f.db, pubsub: f.pubsub }, f.owner.id, f.org.id, id(n), { text });
+        await drainOutbox(f.db, f.handlers);
+      },
+      /** Its question as a wait instead (help on its screens), and what came of it. */
+      finishAsWait: async (content: string) => {
+        const waitId = crypto.randomUUID();
+        await f.db.update(schema.agentQuestions).set({ status: "canceled" });
+        await f.db.update(schema.agentRuns).set({
+          transcript: sql`jsonb_set(${schema.agentRuns.transcript} #- '{pending,calls,1,questionId}',
+            '{pending,calls,1,waitId}', to_jsonb(${waitId}::text))`,
+        });
+        await resumeRunWithResult(f.db, { runId: run?.id ?? "", waitId, result: { content } });
+        await drainOutbox(f.db, f.handlers);
+      },
+      /** How the run ended: whether it owed an answer, may stay quiet, and what it wrote besides its question cards. */
+      ended: async () => {
+        const runs = await f.db.select().from(schema.agentRuns);
+        expect(runs.map((r) => r.status)).toEqual(["done"]);
+        const lines = await f.db.select().from(schema.messages).where(eq(schema.messages.authorAgentId, f.agent.id));
+        return {
+          owed: runs[0]?.transcript?.answerOwed === true,
+          mayPass: (await loadReplyPolicy(f.db, f.org.id, run?.id ?? ""))?.mayPass,
+          wrote: lines.filter((m) => !m.meta.questionId && !m.meta.notice).map((m) => m.body),
+          turns: f.provider.calls.length,
+        };
+      },
+    };
+  }
+
+  test("withdrawn by its own newer run, asked beside a call that had already run: nobody decided that call, so it stays quiet", async () => {
+    const asked = await askBesideAnotherCall(["Qual ambiente?"], "Same question as before: which environment?");
+    await asked.withdraw(0);
+    expect(JSON.stringify(f.provider.calls.at(-1)?.request.messages.at(-1)?.content)).toContain(
+      "You withdrew this question yourself (a newer card)",
+    );
+    expect(await asked.ended()).toEqual({ owed: false, mayPass: true, wrote: [], turns: 2 });
+  });
+
+  test("answered by a person, asked beside a call that had already run: it still owes them its answer", async () => {
+    const asked = await askBesideAnotherCall(["Qual ambiente?"], "Deploying to staging.");
+    await asked.answer(0, "staging");
+    expect(await asked.ended()).toMatchObject({ mayPass: false, wrote: ["Deploying to staging."] });
+  });
+
+  test("a wait a person ended, beside a call that had already run: it still owes them its answer", async () => {
+    const asked = await askBesideAnotherCall(["Qual ambiente?"], "Deploying to staging.");
+    await asked.finishAsWait("Signed in.");
+    expect(await asked.ended()).toMatchObject({ owed: true, wrote: ["Deploying to staging."] });
+  });
+
+  test("one question withdrawn and another answered in the same step: it owes the person who answered", async () => {
+    const asked = await askBesideAnotherCall(["Qual ambiente?", "Qual versão?"], "Deploying 1.2.");
+    await asked.withdraw(0);
+    await asked.answer(1, "1.2");
+    expect(await asked.ended()).toMatchObject({ mayPass: false, wrote: ["Deploying 1.2."] });
+  });
+
+  /** A routine's report to the agent itself: what wakes its run in the channel. */
+  const report = {
+    kind: "routine_handoff" as const,
+    text: "Um deploy pendente.",
+    from: "Routine «Deploys»",
+    refs: { runId: Bun.randomUUIDv7(), routineName: "Deploys", report: "always" },
+  };
+
+  /**
+   * A run whose first question a person answered, waiting on its second one: asked by name in the channel, or woken by
+   * its own routine's report. `withdraw`: a newer run of the agent takes the card back, woken by a routine's report, by
+   * a person (whose message only looks like one) or by an agent's answer, and answering in `threadId` (the channel, by
+   * default); `need`: someone else met it.
+   */
+  async function waitingOnItsSecondQuestion(wokenBy: "person" | "routine") {
+    f = await setup({
+      askUser: true,
+      toolSources: [createWithdrawRequestToolSource()],
+      reply: (req) => {
+        const last = JSON.stringify(req.messages.at(-1)?.content);
+        if (last.includes("Not needed: staging has it") || last.includes("1.2")) return { chunks: ["Staging it is."] };
+        const why = "I need a person's answer before I go on: it decides the deploy.";
+        const question = last.includes("staging") ? "Qual versão?" : "Qual ambiente?";
+        return { chunks: [], toolUses: [{ name: "ask_user", input: { why, question } }] };
+      },
+    });
+    if (wokenBy === "person") await post("@dev deploy it");
+    else
+      await f.db.transaction((tx) =>
+        deliverNotice(tx, {
+          orgId: f.org.id,
+          agentId: f.agent.id,
+          channelId: f.general.id,
+          threadId: null,
+          hop: 0,
+          stretchId: null,
+          notice: report,
+        }),
+      );
+    await drainOutbox(f.db, f.handlers);
+    const asked = async (text: string) =>
+      (await f.db.select().from(schema.agentQuestions).where(eq(schema.agentQuestions.text, text)))[0]?.id ?? "";
+    const deps = { db: f.db, pubsub: f.pubsub };
+    await answerQuestion(deps, f.owner.id, f.org.id, await asked("Qual ambiente?"), { text: "staging" });
+    await drainOutbox(f.db, f.handlers);
+    const [run] = await f.db.select().from(schema.agentRuns);
+    if (!run) throw new Error("no run");
+    expect(run.status).toBe("waiting_input");
+    // Answering the first, it owes that person until something else answers them.
+    expect(run.transcript).toMatchObject({ answerOwed: true });
+    const id = await asked("Qual versão?");
+    const reason = "Not needed: staging has it";
+    return {
+      run,
+      withdraw: async (newer: "routine" | "person" | "answer" = "routine", threadId?: string) => {
+        const trigger = await insertMessage(f.db, {
+          orgId: f.org.id,
+          channelId: f.general.id,
+          author:
+            newer === "person"
+              ? { type: "person", userId: f.owner.id }
+              : { type: "agent", agentId: f.agent.id, runId: null, hop: 0, stretchId: null },
+          body: "outro assunto",
+          meta: { notice: newer === "answer" ? { ...report, kind: "consult_reply" } : report },
+        });
+        const ctx: ToolContext = {
+          db: f.db,
+          orgId: f.org.id,
+          agentId: f.agent.id,
+          runId: crypto.randomUUID(),
+          channelId: f.general.id,
+          threadRootId: threadId ?? trigger.id,
+          triggerMessageId: trigger.id,
+        };
+        const [tool] = await createWithdrawRequestToolSource().tools(ctx);
+        return (await tool?.execute({ id, reason }, ctx))?.content;
+      },
+      need: () => withdrawMoot(deps, run, { id, kind: "question" }, reason, null),
+      /** A person answers it between the two writes of a withdrawal: the run is marked, its card still open. */
+      answerMeanwhile: async () => {
+        await f.db
+          .update(schema.agentRuns)
+          .set({ transcript: withMootRequest(id, reason, { settles: true }) })
+          .where(eq(schema.agentRuns.id, run.id));
+        await answerQuestion(deps, f.owner.id, f.org.id, id, { text: "1.2" });
+      },
+      ended: async () => {
+        await drainOutbox(f.db, f.handlers);
+        expect((await f.db.select().from(schema.agentRuns)).map((r) => r.status)).toEqual(["done"]);
+        const lines = await f.db.select().from(schema.messages).where(eq(schema.messages.authorAgentId, f.agent.id));
+        return {
+          mayPass: (await loadReplyPolicy(f.db, f.org.id, run.id))?.mayPass,
+          wrote: lines.filter((m) => !m.meta.questionId && !m.meta.notice).map((m) => m.body),
+        };
+      },
+    };
+  }
+
+  const quiet = { mayPass: true, wrote: [] };
+  const answers = { mayPass: false, wrote: ["Staging it is."] };
+
+  test("a routine's run taken over by its next one on its second question: nobody asked for either, so it stays quiet", async () => {
+    const waiting = await waitingOnItsSecondQuestion("routine");
+    expect(await waiting.withdraw()).toContain("Withdrawn");
+    expect(await waiting.ended()).toEqual(quiet);
+  });
+
+  test("asked by a person and taken over on its second question: it still owes them its answer", async () => {
+    const waiting = await waitingOnItsSecondQuestion("person");
+    expect(await waiting.withdraw()).toContain("Withdrawn");
+    expect(await waiting.ended()).toEqual(answers);
+  });
+
+  test.each(["person", "answer"] as const)(
+    "a routine's run taken over by one something else woke (%s): it still owes who answered its question",
+    async (newer) => {
+      const waiting = await waitingOnItsSecondQuestion("routine");
+      expect(await waiting.withdraw(newer)).toContain("Withdrawn");
+      expect(await waiting.ended()).toEqual(answers);
+    },
+  );
+
+  test("a routine's run a person wrote into: taken over by the next one, it still owes them its answer", async () => {
+    const waiting = await waitingOnItsSecondQuestion("routine");
+    const steered = JSON.stringify({ steeredBy: f.owner.id });
+    await f.db
+      .update(schema.agentRuns)
+      .set({ transcript: sql`${schema.agentRuns.transcript} || ${steered}::jsonb` })
+      .where(eq(schema.agentRuns.id, waiting.run.id));
+    expect(await waiting.withdraw()).toContain("Withdrawn");
+    expect(await waiting.ended()).toEqual(answers);
+  });
+
+  test("a routine's run taken over by one that answers in another thread: it still owes its answer here", async () => {
+    const waiting = await waitingOnItsSecondQuestion("routine");
+    expect(await waiting.withdraw("routine", crypto.randomUUID())).toContain("Withdrawn");
+    expect(await waiting.ended()).toEqual(answers);
+  });
+
+  test("a routine's run whose second question's need someone else met: it still owes who answered the first", async () => {
+    const waiting = await waitingOnItsSecondQuestion("routine");
+    expect(await waiting.need()).toBe(true);
+    expect(await waiting.ended()).toEqual(answers);
+  });
+
+  test("a person answers its question as its newer run withdraws it: their answer wins, and it owes them its own", async () => {
+    const waiting = await waitingOnItsSecondQuestion("routine");
+    await waiting.answerMeanwhile();
+    expect(await waiting.ended()).toEqual(answers);
   });
 
   test("another conversation's run neither reads nor withdraws the request; a routine's run isn't offered the tool", async () => {
