@@ -74,7 +74,8 @@ const INTERRUPTED_NOTE = "This part of the response was interrupted before it fi
  * streaming, `countTokens` and `output_config.format`. Structured output is a
  * `structured_output` tool, forced where `tool_choice: any` is honored, and
  * its input comes back as the reply's JSON text. An endpoint's listed effort levels take precedence. Otherwise
- * medium goes as `high` for Kimi and GLM. Tool results' images are left out too, unless `compat.images`
+ * medium goes as `high` for Kimi and GLM. An endpoint that wants its own thinking back with tool calls
+ * (`compat.ownThinking`) goes on without thinking in a run another provider's model began. Tool results' images are left out too, unless `compat.images`
  * says the model reads them (Claude served by Amazon Bedrock), or pictures alone where the model's row says `images`.
  */
 export function createAnthropicProvider(
@@ -82,7 +83,7 @@ export function createAnthropicProvider(
     /** The provider's id in `PROVIDERS`. */
     id?: string;
     baseURL?: string;
-    compat?: { toolChoiceAny: boolean; images?: boolean; efforts?: readonly string[] };
+    compat?: { toolChoiceAny: boolean; ownThinking?: true; images?: boolean; efforts?: readonly string[] };
     maxRetries?: number;
     /**
      * Ask models that hide their notes between tool calls for them (`thinking.display: "updates"`), sent to `onNote`.
@@ -131,7 +132,9 @@ export function createAnthropicProvider(
       // `none`: thinking off where the model allows it, `low` elsewhere. With thinking off a compatible
       // endpoint gets no effort: MiniMax takes one only on the model that always thinks. A forced tool is refused
       // while the model thinks, so that answer goes without thinking, or unforced on a model that always thinks.
-      const thinkingOff = (request.effort === "none" || forced) && info?.leastThinking === "off";
+      const thinkingOff =
+        ((request.effort === "none" || forced) && info?.leastThinking === "off") ||
+        (compat?.ownThinking === true && request.messages.some((m) => calledWithout(m, id)));
       const asked = thinkingOff && compat ? undefined : request.effort === "none" ? "low" : request.effort;
       const effort =
         compat?.efforts && asked
@@ -393,6 +396,12 @@ function toTools(tools: ToolSpec[], eager: boolean, control?: CacheControl): Bet
 
 const isThinking = (data: Record<string, unknown>) => data.type === "thinking" || data.type === "redacted_thinking";
 
+/** A step whose tool calls came without `provider`'s thinking: another provider's model made them. */
+const calledWithout = ({ content }: ModelMessage, provider: string) =>
+  typeof content !== "string" &&
+  content.some((b) => b.type === "tool_use") &&
+  !content.some((b) => b.type === "opaque" && b.provider === provider && isThinking(b.data));
+
 /**
  * The messages as sent: the thinking before the last `restart` is left out, and all of it without
  * `withThinking`. A message left empty goes too (the API merges the turns around it).
@@ -495,7 +504,19 @@ function saidIn(error: InstanceType<typeof Anthropic.APIError>) {
 function toProviderError(error: unknown): ProviderError {
   if (error instanceof ProviderError) return error;
   // Most specific first: rate limits and server errors are worth retrying, bad requests and auth are not.
-  if (error instanceof Anthropic.RateLimitError) return new ProviderError("rate limited by provider", true, 429);
+  if (error instanceof Anthropic.RateLimitError) {
+    const { details } = (error.error as { error?: { details?: { error_code?: unknown } } } | undefined)?.error ?? {};
+    // The account's month is over its cap: no wait gets past it, unlike a rate.
+    return details?.error_code === "enforced_spend_limit_reached"
+      ? new ProviderError(
+          `no prepaid credit left at the provider (429 ${details.error_code})`,
+          false,
+          429,
+          undefined,
+          saidIn(error),
+        )
+      : new ProviderError("rate limited by provider", true, 429);
+  }
   if (error instanceof Anthropic.AuthenticationError) return new ProviderError("invalid provider API key", false, 401);
   if (error instanceof Anthropic.PermissionDeniedError) return deniedError(error.type, saidIn(error));
   if (error instanceof Anthropic.InternalServerError) return new ProviderError("provider error", true, error.status);

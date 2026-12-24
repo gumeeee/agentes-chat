@@ -6001,6 +6001,7 @@
       "sign_in_soon_other": "Die Anmeldungen von {{names}} enden in höchstens 3 Tagen. Melde dich vorher neu an.",
       "sign_in_hold_one": "Claude hat {{names}} vorübergehend gesperrt. Leg Einspruch ein oder wähl ein anderes Konto für seine Agenten.",
       "sign_in_hold_other": "Claude hat {{names}} vorübergehend gesperrt. Leg Einspruch ein oder wähl andere Konten für ihre Agenten.",
+      "no_credit": "Kein Guthaben mehr bei {{names}}. Lade dort Guthaben auf oder verwende einen anderen Schlüssel.",
       "connector_one": "{{names}} muss neu verbunden werden.",
       "connector_other": "{{names}} müssen neu verbunden werden.",
       "mailbox_one": "Das Postfach {{names}} muss neu verbunden werden.",

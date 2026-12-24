@@ -5764,6 +5764,7 @@
       "sign_in_other": "{{names}} 的登录已失效。",
       "sign_in_soon_other": "{{names}} 的登录将在 3 天内失效。请在此之前重新登录。",
       "sign_in_hold_other": "Claude 暂停了 {{names}}。你可以申诉，或为其智能体选择其他账号。",
+      "no_credit": "{{names}} 的余额已用完。请到那里充值，或使用其他密钥。",
       "connector_other": "{{names}} 需要重新连接。",
       "mailbox_other": "邮箱 {{names}} 需要重新连接。",
       "database_other": "数据库 {{names}} 需要重新连接。",

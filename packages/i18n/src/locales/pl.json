@@ -6421,6 +6421,7 @@
       "sign_in_hold_few": "Claude wstrzymał {{names}}. Odwołaj się albo wybierz inne konta dla ich agentów.",
       "sign_in_hold_many": "Claude wstrzymał {{names}}. Odwołaj się albo wybierz inne konta dla ich agentów.",
       "sign_in_hold_other": "Claude wstrzymał {{names}}. Odwołaj się albo wybierz inne konta dla ich agentów.",
+      "no_credit": "Brak środków w {{names}}. Doładuj tam konto albo użyj innego klucza.",
       "connector_one": "{{names}} wymaga ponownego połączenia.",
       "connector_few": "{{names}} wymagają ponownego połączenia.",
       "connector_many": "{{names}} wymagają ponownego połączenia.",

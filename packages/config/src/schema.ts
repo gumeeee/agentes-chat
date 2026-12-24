@@ -563,6 +563,12 @@ export const envVars = {
       "Depth backstop: the most agent replies in a row along one chain without a person. The per-stretch limit (50 runs agents start on their own since a person last acted) stops them long before; reaching this means some path lost its stretch.",
     section: "Agents",
   },
+  AI_RESERVE_PROVIDER: {
+    schema: z.enum(["anthropic", "deepseek"]).optional(),
+    description:
+      "Who thinks for a workspace while its default AI key has no credit left: `deepseek` or `anthropic`, on a key of that provider saved in the same workspace. It covers its agents on Automático with no key of their own and the workspace's small calls (router, summaries), never a confidential conversation already read by another provider. A run cut short goes on where it was. The default key is tried again every 10 minutes and takes everything back by itself. Empty: nobody stands in.",
+    section: "Agents",
+  },
   PLATFORM_ANTHROPIC_API_KEY: {
     schema: z.string().optional(),
     description:

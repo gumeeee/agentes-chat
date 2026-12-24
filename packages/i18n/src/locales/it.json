@@ -6198,6 +6198,7 @@
       "sign_in_hold_one": "Claude ha sospeso {{names}}. Fai ricorso, o scegli un altro account per i suoi agenti.",
       "sign_in_hold_many": "Claude ha sospeso {{names}}. Fai ricorso, o scegli altri account per i loro agenti.",
       "sign_in_hold_other": "Claude ha sospeso {{names}}. Fai ricorso, o scegli altri account per i loro agenti.",
+      "no_credit": "Credito esaurito su {{names}}. Aggiungi credito lì o usa un'altra chiave.",
       "connector_one": "{{names}} va ricollegato.",
       "connector_many": "{{names}} vanno ricollegati.",
       "connector_other": "{{names}} vanno ricollegati.",

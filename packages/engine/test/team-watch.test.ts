@@ -3,6 +3,7 @@ import { and, eq, schema } from "@agenteschat/db";
 import {
   closeRoutineRun,
   createChannel,
+  createCredential,
   DEFAULT_CAP,
   executeRoutineRun,
   insertMessage,
@@ -161,6 +162,13 @@ const connector = async (label: string, values: Partial<typeof schema.connectorC
   if (!row) throw new Error("no connector");
   return row;
 };
+
+/** What the gateway keeps on a key (ADR 0902): out of credit since then, or answering (null). */
+const outOfCredit = (credentialId: string, since: Date | null) =>
+  f.db
+    .update(schema.providerCredentials)
+    .set({ options: since ? { noCredit: { since: since.toISOString(), at: NOW.toISOString() } } : {} })
+    .where(eq(schema.providerCredentials.id, credentialId));
 
 const spend = (agentId: string, spentNanoUsd: number, now = NOW) =>
   f.db
@@ -826,6 +834,90 @@ describe("what it tells", () => {
     expect((await rows())[0]?.doneAt).not.toBeNull();
   });
 
+  test("an AI key out of credit is told to who saved it, pushed, once a time it runs out, and leaves once it answers", async () => {
+    // With no right hand: it stops every agent on that key.
+    f = await setup();
+    await addMember(f.db, f.org.id, "admin", "bia");
+    await registerPushDevice(f.db, f.owner.id, {
+      token: "ExponentPushToken[ana-phone-0003]",
+      platform: "ios",
+      locale: "pt-BR",
+    });
+    expect(await enqueueTeamWatches(f.db, NOW)).toBe(0);
+    await outOfCredit(f.credential.id, ago(5 * MIN));
+    expect(await enqueueTeamWatches(f.db, NOW)).toBe(1);
+    await watch();
+    // Refused again meanwhile: the same time.
+    await watch(new Date(NOW.getTime() + 10 * MIN));
+    expect(await rows()).toMatchObject([
+      {
+        userId: f.owner.id,
+        waiting: true,
+        count: 1,
+        actors: [],
+        latest: {
+          reason: "no_credit",
+          names: ["Claude (main)"],
+          text: "Sem crédito no Claude (main). Adicione crédito lá ou use outra chave.",
+        },
+      },
+    ]);
+    expect(await pushes()).toBe(1);
+
+    await outOfCredit(f.credential.id, null);
+    await watch(new Date(NOW.getTime() + 20 * MIN));
+    expect((await rows())[0]?.doneAt).not.toBeNull();
+
+    await outOfCredit(f.credential.id, new Date(NOW.getTime() + 25 * MIN));
+    await watch(new Date(NOW.getTime() + 30 * MIN));
+    expect(await rows()).toHaveLength(2);
+    expect(await pushes()).toBe(2);
+  });
+
+  test("a second key out of credit rings again, both in one row: nothing may be left to think with", async () => {
+    f = await setup({ rightHand: true });
+    await registerPushDevice(f.db, f.owner.id, {
+      token: "ExponentPushToken[ana-phone-0004]",
+      platform: "ios",
+      locale: "pt-BR",
+    });
+    const reserve = await createCredential(f.db, f.keyWrapper, f.owner.id, f.org.id, {
+      provider: "deepseek",
+      label: "DeepSeek",
+      apiKey: "sk-reserve-test-1234567890",
+    });
+    await outOfCredit(f.credential.id, ago(HOUR));
+    await watch();
+    await outOfCredit(reserve.id, ago(MIN));
+    await watch(new Date(NOW.getTime() + 10 * MIN));
+    await watch(new Date(NOW.getTime() + 20 * MIN));
+    const all = await rows();
+    expect(all).toHaveLength(2);
+    expect(all.filter((r) => !r.doneAt)).toMatchObject([
+      { count: 2, waiting: true, latest: { names: ["Claude (main)", "DeepSeek"] } },
+    ]);
+    expect(await pushes()).toBe(2);
+  });
+
+  test("a key out of credit whose saver may no longer manage keys goes to who does. A revoked one tells nobody", async () => {
+    f = await setup();
+    const caio = await addMember(f.db, f.org.id, "member", "caio");
+    await f.db
+      .update(schema.providerCredentials)
+      .set({ createdByUserId: caio.id })
+      .where(eq(schema.providerCredentials.id, f.credential.id));
+    await outOfCredit(f.credential.id, ago(HOUR));
+    await watch();
+    expect(await rows()).toMatchObject([{ userId: f.owner.id, latest: { reason: "no_credit" } }]);
+    await f.db
+      .update(schema.providerCredentials)
+      .set({ revokedAt: NOW })
+      .where(eq(schema.providerCredentials.id, f.credential.id));
+    await watch(new Date(NOW.getTime() + 10 * MIN));
+    expect((await rows())[0]?.doneAt).not.toBeNull();
+    expect(await enqueueTeamWatches(f.db, new Date(NOW.getTime() + 20 * MIN))).toBe(0);
+  });
+
   test("at most three new rows a person a day, the rest told on a later day", async () => {
     f = await setup({ rightHand: true, budgetNanoUsd: 10_000_000_000 });
     await plan();
@@ -837,6 +929,22 @@ describe("what it tells", () => {
     expect(await rows()).toHaveLength(TEAM_WATCH_DAILY_ROWS);
     await watch(new Date(NOW.getTime() + 25 * HOUR));
     expect(await rows()).toHaveLength(4);
+  });
+
+  test("a key out of credit waits for no other row of the day: it has three of its own", async () => {
+    f = await setup({ rightHand: true, budgetNanoUsd: 10_000_000_000 });
+    await plan();
+    await connector("Slack");
+    await spend(f.agent.id, 10_000_000_000);
+    await watch();
+    expect(await rows()).toHaveLength(TEAM_WATCH_DAILY_ROWS);
+    const credit = async () => (await rows()).filter((r) => r.latest.reason === "no_credit");
+    // A balance near its end: answered and refused again, over and over.
+    for (let i = 1; i <= 5; i++) {
+      await outOfCredit(f.credential.id, new Date(NOW.getTime() + i * 10 * MIN));
+      await watch(new Date(NOW.getTime() + i * 10 * MIN));
+      expect(await credit()).toHaveLength(Math.min(i, TEAM_WATCH_DAILY_ROWS));
+    }
   });
 
   test("with the switch off the job tells nothing", async () => {

@@ -1,6 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq, schema } from "@agenteschat/db";
-import { closeRoutineRun, reapRoutineRuns, routineFailureCode, setRoutineActive } from "../src";
+import {
+  closeRoutineRun,
+  createCredential,
+  createOrganization,
+  noteNoCredit,
+  reapRoutineRuns,
+  routineFailureCode,
+  setRoutineActive,
+} from "../src";
+import { recordRunBrain } from "../src/brains/select";
+import { cliFailureText } from "../src/runs";
 import { type Fixture, setup } from "./fixtures";
 import {
   agentRunRow,
@@ -70,6 +80,76 @@ test("fatigue: the first failure after a good run notifies once, the fifth in a 
   expect(await routineRunRow(f, good.id)).toMatchObject({ status: "silent", summary: "Tudo certo." });
   expect((await notificationsOf(f, "routine_failed"))[0]?.doneAt).not.toBeNull();
   expect(await routineRow(f, routine.id)).toMatchObject({ failuresInRow: 0 });
+});
+
+test("an AI key out of credit never counts against a routine: it stays on and quiet; among other failures only those count", async () => {
+  f = await setup();
+  const routine = await channelRoutine(f);
+  let minutesAgo = 200;
+  const failWith = async (error: string) => {
+    minutesAgo -= 10;
+    const rr = await fire(f, routine.id, minutesFromNow(-minutesAgo));
+    const run = await agentRunRow(f, rr.agentRunId);
+    // The gateway notes the key it was refused on, here also while a run ends of something else.
+    await noteNoCredit(f.db, f.org.id, f.credential.id);
+    await f.db.update(schema.agentRuns).set({ status: "failed", error }).where(eq(schema.agentRuns.id, run.id));
+    await closeRoutineRun(ledger(), run, { status: "failed", code: routineFailureCode(error) });
+    return routineRunRow(f, rr.id);
+  };
+  const noCredit = "provider_error: no_credit@Claude: Your credit balance is too low";
+  const other = "provider_error: invalid_key@Claude: invalid x-api-key";
+
+  // Kept in its history as a failure, one more than the limit, and nothing else happens to it.
+  for (let i = 0; i < 6; i++)
+    expect(await failWith(noCredit)).toMatchObject({ status: "failed", code: "provider_error" });
+  const on = { active: true, pausedReason: null };
+  const row = await routineRow(f, routine.id);
+  expect(row).toMatchObject({ ...on, failuresInRow: 0 });
+  expect(row?.nextRunAt).not.toBeNull();
+  expect(await notificationsOf(f, "routine_failed")).toHaveLength(0);
+
+  // The first of another cause is its first failure, told as one; a key out of credit in between counts for nothing.
+  await failWith(other);
+  expect(await notificationsOf(f, "routine_failed")).toHaveLength(1);
+  for (const error of [other, noCredit, other, noCredit, other]) await failWith(error);
+  expect(await routineRow(f, routine.id)).toMatchObject({ ...on, failuresInRow: 4 });
+  expect(await notificationsOf(f, "routine_paused")).toHaveLength(0);
+  await failWith(other);
+  expect(await routineRow(f, routine.id)).toMatchObject({ active: false, pausedReason: "failing", failuresInRow: 5 });
+});
+
+test("an account that is no key of the workspace's out of credit fails its routine as before: nobody else is told of it", async () => {
+  f = await setup();
+  const routine = await channelRoutine(f);
+  // A key refused before these runs and not since says nothing of them, nor does another workspace's refused meanwhile.
+  await noteNoCredit(f.db, f.org.id, f.credential.id);
+  const { organization: other } = await createOrganization(f.db, f.owner.id, { name: "Two" });
+  const theirs = await createCredential(f.db, f.keyWrapper, f.owner.id, other.id, {
+    provider: "anthropic",
+    label: "Two's",
+    apiKey: "sk-ant-two-1234567890",
+  });
+  for (let i = 0; i < 5; i++) {
+    const rr = await fire(f, routine.id, minutesFromNow(-100 + 10 * i));
+    const run = await agentRunRow(f, rr.agentRunId);
+    await noteNoCredit(f.db, other.id, theirs.id);
+    // Another agent meets the workspace's own empty key meanwhile: who is told of it isn't told of the computer's account.
+    if (i > 2) {
+      await noteNoCredit(f.db, f.org.id, f.credential.id);
+      await recordRunBrain(f.db, run.id, "claude_code");
+    }
+    // What a computer's own sign-in out of credit leaves on its run.
+    const error = cliFailureText({
+      code: "claude_failed",
+      message: "Claude Code failed",
+      provider: { cause: "billing" },
+    });
+    expect(error).toContain("no_credit@Claude");
+    await f.db.update(schema.agentRuns).set({ status: "failed", error }).where(eq(schema.agentRuns.id, run.id));
+    await closeRoutineRun(ledger(), run, { status: "failed", code: "provider_error" });
+  }
+  expect(await notificationsOf(f, "routine_failed")).toHaveLength(1);
+  expect(await routineRow(f, routine.id)).toMatchObject({ active: false, pausedReason: "failing", failuresInRow: 5 });
 });
 
 test("every ending closes the ledger once; a run that reported stays reported", async () => {

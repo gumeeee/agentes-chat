@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createAnthropicProvider, type ModelMessage, type ModelProvider, ProviderError } from "../src";
+import { createAnthropicProvider, type ModelMessage, type ModelProvider, ProviderError, providerCause } from "../src";
 import { scripted, sse } from "./scripted";
 
 const start = (input: number) => ({
@@ -534,6 +534,29 @@ describe("preserved thinking: thinking sent back under other tools (accounts cre
       status: 403,
       said,
     });
+  });
+
+  test("a 429 for the month's spend cap is no credit, not a rate to wait out; any other 429 is a rate", async () => {
+    const said = "You have reached your API usage limits: access resumes next month.";
+    const refused = async (details?: Record<string, unknown>) => {
+      const { fetcher } = scripted(
+        JSON.stringify({
+          type: "error",
+          error: { type: "rate_limit_error", message: said, ...(details && { details }) },
+        }),
+        429,
+      );
+      const provider = createAnthropicProvider({ fetch: fetcher, maxRetries: 0 });
+      return (await ask(provider, [{ role: "user", content: "hi" }], AFTER).catch((e: unknown) => e)) as ProviderError;
+    };
+    const capped = await refused({ error_code: "enforced_spend_limit_reached" });
+    expect(capped).toMatchObject({ status: 429, retryable: false, said });
+    expect(providerCause(capped)).toBe("no_credit");
+    for (const details of [undefined, { error_code: "schema_compilation_rate_limit_exceeded" }]) {
+      const paced = await refused(details);
+      expect(paced).toMatchObject({ status: 429, retryable: true, message: "rate limited by provider" });
+      expect(providerCause(paced)).toBe("rate_limit");
+    }
   });
 
   test("a refused request keeps the API's error type and words, capped; one not about thinking goes once", async () => {

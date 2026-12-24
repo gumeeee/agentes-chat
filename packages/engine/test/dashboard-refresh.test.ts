@@ -21,6 +21,7 @@ import {
   getWidget,
   insertWidget,
   listRoutines,
+  noteNoCredit,
   queueRoutineRun,
   refreshWidgetNow,
   routineSlots,
@@ -442,6 +443,24 @@ describe("the refresh run", () => {
       .set({ failureCode: "timeout" })
       .where(eq(schema.dashboardWidgets.id, w.id));
     expect((await getWidget(dash(), f.owner.id, f.org.id, w.id)).failure).toEqual({ code: "timeout", detail: null });
+  });
+
+  test("an AI key out of credit isn't the failure that stops it: the widget says it failed, its routine stays on", async () => {
+    await setupWidgets(() => ({ chunks: ["Ok."] }));
+    const b = await board();
+    const w = await shownWidget(b.id, { schedule: "hour" });
+    const routineId = w.routineId ?? "";
+    await f.db.update(schema.routines).set({ failuresInRow: 4 }).where(eq(schema.routines.id, routineId));
+    const last = await fireWidget(routineId);
+    const run = await agentRunRow(f, last.agentRunId);
+    await noteNoCredit(f.db, f.org.id, f.credential.id);
+    await f.db
+      .update(schema.agentRuns)
+      .set({ status: "failed", error: "provider_error: no_credit@Claude: Your credit balance is too low" })
+      .where(eq(schema.agentRuns.id, run.id));
+    await closeRoutineRun({ db: f.db, pubsub: f.pubsub }, run, { status: "failed", code: "provider_error" });
+    expect(await routineRow(f, routineId)).toMatchObject({ active: true, pausedReason: null, failuresInRow: 4 });
+    expect(await widgetOf(w.id)).toMatchObject({ status: "failed", failureCode: "error" });
   });
 
   test("a run that ends without update_widget is told once that only update_widget answers, then builds", async () => {

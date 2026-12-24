@@ -2,6 +2,7 @@ import type { PubSub } from "@agenteschat/adapters";
 import { and, type Database, desc, type Executor, eq, isNull, notInArray, schema, sql } from "@agenteschat/db";
 import { WIDGET_HISTORY_KEPT } from "@agenteschat/ui/widgets/spec";
 import { agentOwnerIds, OWNER_COLUMNS } from "../audience";
+import { failedForCredit } from "../no-credit";
 import { notifyWidgetFailed, resolveWidgetNotices } from "../notification-producers";
 import { getMembership } from "../organizations";
 import type { RoutineRunEndStatus } from "../routine-ledger";
@@ -325,8 +326,9 @@ export async function widgetRoutineEnded(
       await publishWidgetChanged(deps.pubsub, board, widgetEvent(widget, status)).catch(() => {});
     }
     const change = widgetChangeOf(rr?.event ?? null)?.text ?? null;
-    // This failure is the one that pauses the routine (the ledger counts it next).
-    const fatigued = routine.active && routine.failuresInRow + 1 >= ROUTINE_FATIGUE_LIMIT;
+    // This failure is the one that pauses the routine (the ledger counts it next, but a key out of credit's).
+    const fatigued =
+      routine.active && routine.failuresInRow + 1 >= ROUTINE_FATIGUE_LIMIT && !(await failedForCredit(db, end));
     const failedRun = async (code: string) => {
       // The ledger's row says it failed, with why (it ended `silent`: the agent said nothing to people).
       await db

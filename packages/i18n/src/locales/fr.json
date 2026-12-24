@@ -6191,6 +6191,7 @@
       "sign_in_hold_one": "Claude a suspendu {{names}}. Faites appel, ou choisissez un autre compte pour ses agents.",
       "sign_in_hold_many": "Claude a suspendu {{names}}. Faites appel, ou choisissez d’autres comptes pour leurs agents.",
       "sign_in_hold_other": "Claude a suspendu {{names}}. Faites appel, ou choisissez d’autres comptes pour leurs agents.",
+      "no_credit": "Plus de crédit chez {{names}}. Ajoutez du crédit là-bas ou utilisez une autre clé.",
       "connector_one": "{{names}} doit être reconnecté.",
       "connector_many": "{{names}} doivent être reconnectés.",
       "connector_other": "{{names}} doivent être reconnectés.",

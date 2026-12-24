@@ -38,6 +38,7 @@ import {
   type ModelResult,
   PROVIDERS,
   ProviderError,
+  providerCause,
   type StopReason,
   type SystemBlock,
   type ToolImage,
@@ -75,6 +76,7 @@ import {
   type AutoModels,
   autoApplied,
   autoLine,
+  autoModelFor,
   autoWanted,
   chooseAutoModel,
   fallbackChoice,
@@ -4145,7 +4147,7 @@ async function executeRunInner(
     }
   }
   // The context budget reads the model's window: an OpenRouter model's comes with its list.
-  const thinkerModel = await modelInfoFor(db, thinker.model, run.orgId);
+  let thinkerModel = await modelInfoFor(db, thinker.model, run.orgId);
   // One provider for a confidential thread's words (ADR 0190). A run that may hold them in its transcript goes on
   // with what it thought with before or not at all, and one whose context was read whole (`unseal`) thinks through
   // the Model Gateway or not at all: any other brain or provider would be handed the words. So would a run that
@@ -5209,6 +5211,33 @@ async function executeRunInner(
       ...(was.resetsAt ? { resetsAt: was.resetsAt } : {}),
     });
     return { handled, was };
+  };
+
+  let reserveTried = false;
+  /**
+   * The workspace's key has no credit left (ADR 0902) and another provider now thinks for its "Automático" agents
+   * (`orgModelProvider`): the same turn goes to that one's model of the tier chosen for this run, its steps kept. Once a
+   * claim, so two keys without credit end it instead of taking turns. Never a confidential thread's run: its words stay
+   * with one provider (ADR 0190).
+   */
+  const thinkWithReserve = async (error: ProviderError) => {
+    const t = transcript as Transcript;
+    const { orgId } = run;
+    if (reserveTried || ctx.confidential || error.partial || providerCause(error) !== "no_credit") return false;
+    if (!isAutoModel(agent.model) || !t.autoModel) return false;
+    reserveTried = true;
+    const { provider, endpoint } = await autoLine(db, agent);
+    if (provider === thinkerModel?.provider) return false;
+    const to = autoModelFor(provider, t.autoModel.tier, (await orgAutoModels(db, orgId))[provider], endpoint);
+    if (!to) return false;
+    const from = thinker.model;
+    t.autoModel = { ...t.autoModel, apiModel: to };
+    thinker = { ...thinker, model: to };
+    thinkerModel = await modelInfoFor(db, to, orgId);
+    brain = createBrain(deps, thinker, run, "model", turnToken, () => transcript as Transcript);
+    thinksAs("model");
+    await addRunStep(db, run, "context", { modelReserve: { from, to } });
+    return true;
   };
 
   /** The first question a computer brain asked through the bridge in this pause: when, and when its card was posted. */
@@ -7024,6 +7053,7 @@ async function executeRunInner(
               detail: message,
             });
           }
+          if (await thinkWithReserve(error)) continue;
         }
         // A CLI's failure says who failed it and what it said; the computer only ran it. One that refused to start
         // would fail every retry the same way: it ends here too.

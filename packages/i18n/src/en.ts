@@ -6773,6 +6773,8 @@ export const en = {
       /** Claude put a plan on hold (or restricted it): its appeal and another account for its agents are the ways out. */
       sign_in_hold_one: "Claude put {{names}} on hold. Appeal, or choose another account for its agents.",
       sign_in_hold_other: "Claude put {{names}} on hold. Appeal, or choose other accounts for their agents.",
+      /** An AI key its provider refuses for want of credit (`names`: the provider, with the key's name). */
+      no_credit: "No credit left at {{names}}. Add credit there or use another key.",
       connector_one: "{{names}} needs reconnecting.",
       connector_other: "{{names}} need reconnecting.",
       mailbox_one: "The mailbox {{names}} needs reconnecting.",

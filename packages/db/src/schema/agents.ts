@@ -80,10 +80,17 @@ export const providerCredentials = pgTable(
     workspaceId: text(),
     /**
      * Other provider options sent with calls, e.g. OpenAI `{ organization, project }`, or a workspace endpoint's
-     * address, API style and models (`custom`, ADR 0146). Not secret.
+     * address, API style and models (`custom`, ADR 0146). Not secret. `noCredit`: its provider refuses it for want of
+     * credit since then, last at `at` (ISO, ADR 0902).
      */
     options: jsonb()
-      .$type<{ organization?: string; project?: string; endpoint?: StoredEndpoint; listed?: StoredModelList }>()
+      .$type<{
+        organization?: string;
+        project?: string;
+        endpoint?: StoredEndpoint;
+        listed?: StoredModelList;
+        noCredit?: { since: string; at: string };
+      }>()
       .notNull()
       .default({}),
     /** Last 4 characters of the key, so people can tell keys apart. */

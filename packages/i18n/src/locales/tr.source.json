@@ -14636,6 +14636,9 @@
       "other": "Claude put {{names}} on hold. Appeal, or choose other accounts for their agents."
     }
   },
+  "notifications.teamWatch.no_credit": {
+    "value": "No credit left at {{names}}. Add credit there or use another key."
+  },
   "notifications.teamWatch.connector": {
     "value": {
       "one": "{{names}} needs reconnecting.",

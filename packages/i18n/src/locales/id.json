@@ -5782,6 +5782,7 @@
       "sign_in_other": "Login {{names}} sudah berakhir.",
       "sign_in_soon_other": "Login {{names}} berakhir dalam 3 hari. Login lagi sebelum itu.",
       "sign_in_hold_other": "Claude menangguhkan {{names}}. Ajukan banding, atau pilih akun lain untuk agennya.",
+      "no_credit": "Kredit di {{names}} habis. Tambah kredit di sana atau pakai kunci lain.",
       "connector_other": "{{names}} perlu dihubungkan ulang.",
       "mailbox_other": "Kotak surat {{names}} perlu dihubungkan ulang.",
       "database_other": "Database {{names}} perlu dihubungkan ulang.",

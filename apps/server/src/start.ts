@@ -106,6 +106,7 @@ import {
   setFontsDir,
   setMessageLinkBase,
   setPlacesUrl,
+  setReserveProvider,
   setRestrictionNotices,
   setServerLending,
   setServerStartedAt,
@@ -194,6 +195,8 @@ export function applyBootSwitches(config: Config) {
   // Where each workspace gets its own computer, the computers people bring are targets, never agents' homes.
   setWorkspaceComputers(config.MACHINE_PROVISIONING === "external");
   setWakeAtRunStart(config.WAKE_AT_RUN_START);
+  // Who thinks for a workspace whose AI key has no credit left (ADR 0902).
+  setReserveProvider(config.AI_RESERVE_PROVIDER ?? null);
 }
 
 /**

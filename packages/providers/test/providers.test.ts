@@ -464,6 +464,8 @@ describe("providerCause", () => {
     [503, "provider error", "No provider available", "down"],
     [408, "provider error", "Timeout", "timeout"],
     [403, "provider denied access", "Your input was flagged by moderation", null],
+    [403, "provider denied access", "Flagged: my credit balance is wrong", null],
+    [500, "provider error", "The provider said: quota used up", "down"],
     // OpenAI
     [429, "no prepaid credit left at the provider", "You exceeded your current quota", "no_credit"],
     [401, "invalid provider API key", "Incorrect API key provided", "invalid_key"],

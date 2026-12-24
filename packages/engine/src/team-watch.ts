@@ -17,6 +17,7 @@ import {
 import { serverText } from "@agenteschat/i18n";
 import { formatList } from "@agenteschat/i18n/format";
 import type { AppLocale } from "@agenteschat/i18n/locale";
+import { isKnownProvider, PROVIDERS } from "@agenteschat/providers";
 import { TOOL_CALL } from "./agent-audit";
 import type { Agent } from "./agents";
 import { type AccountNameRow, accountDisplayName } from "./ai-accounts/name";
@@ -69,7 +70,8 @@ import {
  *   own daily limit: they never hold back a row about something broken.
  * - An AI sign-in that ended (a plan's or a computer's own CLI's) is told whatever the switch says and with no right
  *   hand (ADR 0177 addendum): an agent nobody messages would otherwise stay broken without a word. A plan's is told at
- *   once (`queueTeamWatch` when it signs out), and a Claude token that is about to end is told ahead of time.
+ *   once (`queueTeamWatch` when it signs out), and a Claude token that is about to end is told ahead of time. So is an
+ *   AI key out of credit (ADR 0902).
  * - It reminds a person, once a day and never twice of the same thing, of what they left unread there for hours
  *   (`remindUnread`).
  * - It tells a person whose messages in a channel with a responsible agent got no answer twice in a day why, in one
@@ -95,6 +97,7 @@ export const TEAM_WATCH_CAUSES = [
   "sign_in",
   "sign_in_soon",
   "sign_in_hold",
+  "no_credit",
   "connector",
   "mailbox",
   "database",
@@ -111,6 +114,8 @@ const frictionRow = sql`coalesce(${schema.notifications.latest}->>'reason' in ($
   FRICTION_CAUSES.map((c) => sql`${c}`),
   sql`, `,
 )}), false)`;
+/** A team watch row about an AI key out of credit. */
+const noCreditRow = sql`${schema.notifications.latest}->>'reason' = 'no_credit'`;
 /** Causes told as a plain row that rings no device. */
 const QUIET_CAUSES: ReadonlySet<TeamWatchCause> = new Set<TeamWatchCause>(["budget_low", ...FRICTION_CAUSES]);
 
@@ -168,6 +173,7 @@ const {
   notifications,
   organizationSettings,
   outbox,
+  providerCredentials,
   routineRuns,
   routines,
   routingDecisions,
@@ -210,6 +216,12 @@ const tokenEnds = sql`(coalesce(ma.signed_in_at, ma.created_at) + make_interval(
 /** `ma` signs in with a token that ends within `SIGN_IN_SOON_MS` of `at`, still signed in. */
 const tokenEndsSoon = (at: SQL) => sql`ma.status = 'active' and ma.auth_method = 'setup_token'
   and ${tokenEnds} > ${at} and ${tokenEnds} < (${at} + make_interval(secs => ${SIGN_IN_SOON_MS / 1000}))`;
+
+/** An AI key's name in a sentence about its provider, with its own where that says more. */
+const keyName = (provider: string, label: string) => {
+  const maker = provider !== "custom" && isKnownProvider(provider) ? PROVIDERS[provider].label : null;
+  return maker && maker.toLowerCase() !== label.trim().toLowerCase() ? `${maker} (${label})` : label;
+};
 
 /** An ask left unread for hours and not reminded yet, over `notifications n`. */
 const unreadAsk = (at: SQL) => sql`n.waiting and n.done_at is null and n.read_at is null
@@ -271,8 +283,13 @@ export async function enqueueTeamWatches(db: Database, now: Date = new Date()): 
     from: sql`machine_accounts ma where ma.org_id = organizations.id and ${planHeld} and ${planInUse}`,
     fresh: isNew(heldSince),
   };
+  const keyOut = {
+    from: sql`provider_credentials pc where pc.org_id = organizations.id and pc.revoked_at is null
+      and pc.options->'noCredit' is not null`,
+    fresh: isNew(sql`(pc.options->'noCredit'->>'since')::timestamptz`),
+  };
   // Told whatever the switch says and with no right hand (`TeamWatchProblem.always`).
-  const always = [ownSignIn, planSignIn, planSoon, planHold];
+  const always = [ownSignIn, planSignIn, planSoon, planHold, keyOut];
   // What there is to look at, each as rows under the workspace, and which of them are new. The conditions are the
   // check's own (`problemsOf`, `resumeCleared`, `remindUnread`): a row here that the check would pass over costs a
   // job each time.
@@ -663,6 +680,40 @@ async function problemsOf(db: Database, orgId: string, now: Date): Promise<TeamW
     });
   }
 
+  // An AI key its provider refuses for want of credit (`no-credit.ts`), until it answers again: who saved it hears it,
+  // else whoever may manage keys.
+  const keys = await db
+    .select({
+      id: providerCredentials.id,
+      provider: providerCredentials.provider,
+      label: providerCredentials.label,
+      by: providerCredentials.createdByUserId,
+      options: providerCredentials.options,
+    })
+    .from(providerCredentials)
+    .where(
+      and(
+        eq(providerCredentials.orgId, orgId),
+        isNull(providerCredentials.revokedAt),
+        sql`${providerCredentials.options}->'noCredit' is not null`,
+      ),
+    );
+  for (const k of keys) {
+    const since = new Date(k.options.noCredit?.since ?? now);
+    out.push({
+      cause: "no_credit",
+      id: k.id,
+      name: keyName(k.provider, k.label),
+      episode: at(since),
+      since,
+      ripe: true,
+      to: k.by,
+      needs: "manage_credentials",
+      orElse: "manage_credentials",
+      always: true,
+    });
+  }
+
   // An app or a mailbox keeps no time of when it broke: its row's last change stands for it. A rename of one that
   // still needs reconnecting reads as a new episode.
   const connectors = await db
@@ -836,7 +887,8 @@ export const teamWatchNames = (names: readonly string[], locale: AppLocale) =>
  * problem stays listed for as long as its own status says so, whatever else moved on its row). A new row comes only
  * for a problem wrong for long enough that this person was never told (`toldKey`), so one put away with "Feito" does
  * not return, and at most `TEAM_WATCH_DAILY_ROWS` new rows a person a day. What another notice of theirs says of the
- * same thing (`saidElsewhere`) is left to that notice, whichever came first.
+ * same thing (`saidElsewhere`) is left to that notice, whichever came first. One more AI key out of credit takes a new
+ * row for the open one, which is done: with a reserve (ADR 0902) it may be the last that thought, so it rings.
  */
 async function tellProblems(deps: NotificationDeps, orgId: string, lodi: Agent | null, now: Date): Promise<void> {
   const { db } = deps;
@@ -949,7 +1001,7 @@ async function tellProblems(deps: NotificationDeps, orgId: string, lodi: Agent |
       }),
     };
     const row = open.find((r) => r.userId === g.userId && causeOf(r) === g.cause);
-    if (row) {
+    if (row && !(g.cause === "no_credit" && fresh.length > 0)) {
       // It lists everything of that cause at once, and comes back unread only for what is wrong for long enough.
       if (fresh.length > 0 || row.count !== names.length || row.latest.text !== latest.text)
         await rewriteNotification(deps, row.id, { count: names.length, source, latest, unread: fresh.length > 0 });
@@ -966,12 +1018,13 @@ async function tellProblems(deps: NotificationDeps, orgId: string, lodi: Agent |
           eq(notifications.userId, g.userId),
           eq(notifications.kind, "team_watch"),
           gt(notifications.createdAt, new Date(now.getTime() - DAY_MS)),
-          FRICTION.has(g.cause) ? frictionRow : not(frictionRow),
+          FRICTION.has(g.cause) ? frictionRow : g.cause === "no_credit" ? noCreditRow : not(frictionRow),
         ),
       );
-    // Over the day's rows of its kind (the team rubbing has its own, so it never holds back something broken): it
-    // waits, untold, for a later look.
+    // Over the day's rows of its kind (the team rubbing has its own, so it never holds back something broken, and a key
+    // out of credit too, so nothing holds it back): it waits, untold, for a later look.
     if ((today?.n ?? 0) >= TEAM_WATCH_DAILY_ROWS) continue;
+    if (row) await resolveNotifications(deps, orgId, { ids: [row.id] });
     const first = fresh[0] as TeamWatchProblem;
     const [made] = await notify(deps, {
       orgId,

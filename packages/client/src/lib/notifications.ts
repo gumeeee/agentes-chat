@@ -276,6 +276,7 @@ export const TEAM_WATCH_CAUSES = [
   "sign_in",
   "sign_in_soon",
   "sign_in_hold",
+  "no_credit",
   "connector",
   "mailbox",
   "database",
@@ -295,6 +296,7 @@ const TEAM_WATCH_ACT = {
   sign_in: "sign_in",
   sign_in_soon: "sign_in",
   sign_in_hold: "held",
+  no_credit: "plan",
   connector: "reconnect",
   mailbox: "reconnect",
   database: "reconnect",
@@ -510,6 +512,7 @@ export function openTarget(n: AppNotification): OpenTarget | null {
       found.cause === "sign_in" ||
       found.cause === "sign_in_soon" ||
       found.cause === "sign_in_hold" ||
+      found.cause === "no_credit" ||
       found.cause === "plan_limit"
     )
       return { to: "/org/$orgId/settings/$section", params: { section: "usage" } };

@@ -52,6 +52,7 @@ import {
   ProviderError,
   parseCustomModel,
   promptChars,
+  providerCause,
   type SystemPrompt,
   type TokenPrices,
   type ToolSpec,
@@ -67,11 +68,18 @@ import {
 import { type Agent, getAgent } from "./agents";
 import { agentOwnerIds } from "./audience";
 import { caches } from "./cache";
-import { decryptCredential, loadListedModels, modelInfoFor, usableCredentialRow } from "./credentials";
+import {
+  decryptCredential,
+  invalidateDefaults,
+  loadListedModels,
+  modelInfoFor,
+  usableCredentialRow,
+} from "./credentials";
 import { loadEndpointModels } from "./endpoints";
 import { BudgetExceededError, MissingCredentialError, NotFoundError, ValidationError } from "./errors";
 import { publishUserEvent } from "./events";
 import { getOrMake } from "./format";
+import { clearNoCredit, noteNoCredit } from "./no-credit";
 import { maySql, type RolePermission } from "./permissions";
 import { addPersonSpend, assertPersonUnderLimit, personSpendAdded } from "./person-usage";
 import { assertCanWork, standingRefusal } from "./standing";
@@ -428,6 +436,8 @@ export function createModelGateway(deps: ModelGatewayDeps) {
     /** A workspace endpoint's address and API style (ADR 0146). */
     endpoint?: Endpoint;
     credentialId: string | null;
+    /** Its provider refused it for want of credit when last called (`noteCredit`). */
+    noCredit?: true;
   };
   const label = (provider: string) => (PROVIDERS as Record<string, { label: string }>)[provider]?.label ?? provider;
   const noKey = (provider: string) =>
@@ -443,6 +453,7 @@ export function createModelGateway(deps: ModelGatewayDeps) {
             ? { endpoint: { style: c.options.endpoint.style, baseURL: c.options.endpoint.baseURL } }
             : {}),
           credentialId,
+          ...(c.options?.noCredit ? { noCredit: true as const } : {}),
         }
       : null;
 
@@ -631,10 +642,23 @@ export function createModelGateway(deps: ModelGatewayDeps) {
   }
 
   /**
+   * Keeps on a workspace's key what a call just said of its credit (ADR 0902): refused for want of it, or answered
+   * again after that. What the workspace's own models think with is read again (`orgModelProvider`). Never fails the call.
+   */
+  async function noteCredit(orgId: string, key: Key, error?: unknown) {
+    const refused = error instanceof ProviderError && providerCause(error) === "no_credit";
+    if (!key.credentialId || !(refused || (error === undefined && key.noCredit))) return;
+    await (refused ? noteNoCredit : clearNoCredit)(db, orgId, key.credentialId).catch(() => {});
+    caches.credentials.delete(`${orgId}:${key.credentialId}`);
+    invalidateDefaults(orgId);
+  }
+
+  /**
    * `provider.stream`, sent again lower when the provider refuses the output cap before anything streamed
    * (`outputCapRefusal`): a lower cap only shrinks what the budget reserved. `request.maxTokens` ends as the cap sent.
    */
   async function streamWithinCap(
+    orgId: string,
     provider: ModelProvider,
     request: ModelRequest,
     options: Parameters<ModelProvider["stream"]>[1],
@@ -642,13 +666,18 @@ export function createModelGateway(deps: ModelGatewayDeps) {
   ): Promise<ModelResult> {
     for (let tries = 0; ; tries++) {
       try {
-        return await provider.stream(request, options);
+        const result = await provider.stream(request, options);
+        await noteCredit(orgId, key);
+        return result;
       } catch (error) {
         const cut =
           tries < OUTPUT_CAP_RETRIES && error instanceof ProviderError
             ? outputCapRefusal(error, request.maxTokens)
             : null;
-        if (!cut || cut.retry < MIN_OUTPUT_TOKENS) throw error;
+        if (!cut || cut.retry < MIN_OUTPUT_TOKENS) {
+          await noteCredit(orgId, key, error);
+          throw error;
+        }
         const at = limitKey(key, request.model);
         if (cut.learn)
           await learnLimit(at, key, request.model, Math.min(cut.learn, learnedLimits.get(at) ?? cut.learn));
@@ -1170,6 +1199,7 @@ export function createModelGateway(deps: ModelGatewayDeps) {
       let result: ModelResult;
       try {
         result = await streamWithinCap(
+          call.orgId,
           provider,
           request,
           {
@@ -1794,6 +1824,7 @@ export function createModelGateway(deps: ModelGatewayDeps) {
       let result: ModelResult;
       try {
         result = await streamWithinCap(
+          call.orgId,
           provider,
           request,
           {

@@ -5973,6 +5973,7 @@
       "sign_in_soon_other": "{{names}} oturumları en geç 3 gün içinde sona eriyor. Ondan önce yeniden oturum aç.",
       "sign_in_hold_one": "Claude {{names}} hesabını askıya aldı. İtiraz edin veya ajanları için başka bir hesap seçin.",
       "sign_in_hold_other": "Claude {{names}} hesaplarını askıya aldı. İtiraz edin veya ajanları için başka hesaplar seçin.",
+      "no_credit": "{{names}} hesabında kredi kalmadı. Oradan kredi ekleyin veya başka bir anahtar kullanın.",
       "connector_one": "{{names}} yeniden bağlanmalı.",
       "connector_other": "{{names}} yeniden bağlanmalı.",
       "mailbox_one": "{{names}} posta kutusu yeniden bağlanmalı.",

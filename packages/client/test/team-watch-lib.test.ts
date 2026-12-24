@@ -44,6 +44,7 @@ test("its one button names the way out of its cause, and every cause's sentence 
     expect(act(reason)).toBe("notifications.teamWatch.act.reconnect");
   for (const reason of ["budget_out", "budget_low"]) expect(act(reason)).toBe("notifications.teamWatch.act.budget");
   expect(act("computer")).toBe("notifications.teamWatch.act.computer");
+  expect(act("no_credit")).toBe("notifications.teamWatch.act.plan");
 
   const t = i18next.createInstance();
   void t.init({ lng: "pt-BR", fallbackLng: "en", resources, initAsync: false });
@@ -57,6 +58,9 @@ test("its one button names the way out of its cause, and every cause's sentence 
   // A computer's name often holds the word: the sentence does not say it again.
   expect(say("computer", ["Computador da Ana"])).toBe("Computador da Ana está offline com agentes esperando.");
   expect(say("budget_out", ["Ada"])).toBe("O orçamento de Ada acabou.");
+  expect(say("no_credit", ["Claude (main)", "DeepSeek"])).toBe(
+    "Sem crédito no Claude (main) e DeepSeek. Adicione crédito lá ou use outra chave.",
+  );
   expect(t.t(act("sign_in") ?? "")).toBe("Entrar de novo");
   expect(t.t(act("connector") ?? "")).toBe("Reconectar");
   expect(t.t(act("budget_out") ?? "")).toBe("Aumentar orçamento");
@@ -91,6 +95,7 @@ test("it opens where it is fixed", () => {
   const open = (n: AppNotification): unknown => openTarget(n);
   expect(open(notice({ reason: "sign_in", names: ["Work"] }))).toEqual(section("usage"));
   expect(open(notice({ reason: "sign_in_soon", names: ["Work"] }))).toEqual(section("usage"));
+  expect(open(notice({ reason: "no_credit", names: ["DeepSeek"] }))).toEqual(section("usage"));
   expect(teamWatchOf(notice({ reason: "sign_in_soon", names: ["Work"] }))?.act).toBe(
     "notifications.teamWatch.act.sign_in",
   );

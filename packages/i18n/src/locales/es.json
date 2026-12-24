@@ -6185,6 +6185,7 @@
       "sign_in_hold_one": "Claude puso {{names}} en espera. Apela, o elige otra cuenta para sus agentes.",
       "sign_in_hold_many": "Claude puso {{names}} en espera. Apela, o elige otras cuentas para sus agentes.",
       "sign_in_hold_other": "Claude puso {{names}} en espera. Apela, o elige otras cuentas para sus agentes.",
+      "no_credit": "Sin crédito en {{names}}. Agrega crédito allí o usa otra clave.",
       "connector_one": "Hay que reconectar {{names}}.",
       "connector_many": "Hay que reconectar {{names}}.",
       "connector_other": "Hay que reconectar {{names}}.",

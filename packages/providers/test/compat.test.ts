@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { createAnthropicProvider, createModelProviders, type ModelRequest, PROVIDERS } from "../src";
+import {
+  type ContentBlock,
+  createAnthropicProvider,
+  createModelProviders,
+  type ModelMessage,
+  type ModelRequest,
+  PROVIDERS,
+} from "../src";
 import { scripted, sse } from "./scripted";
 
 type Compat = "deepseek" | "moonshot" | "zai" | "minimax";
@@ -148,6 +155,50 @@ describe("Anthropic-compatible providers (scripted transport)", () => {
       expect(body?.thinking).toEqual(thinking);
       expect(body?.output_config).toEqual(effort ? { effort } : undefined);
     }
+  });
+
+  test("DeepSeek refuses tool calls sent back without its own thinking: a run another model began goes on without thinking", async () => {
+    const step = (id: string, ...thought: ContentBlock[]): ModelMessage[] => [
+      { role: "assistant", content: [...thought, { type: "tool_use", id, name: "search", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", toolUseId: id, content: "ok" }] },
+    ];
+    const thought = (provider: string): ContentBlock => ({
+      type: "opaque",
+      provider,
+      data: { type: "thinking", thinking: "Hmm.", signature: `sig-${provider}` },
+    });
+    const asked: ModelMessage = { role: "user", content: "oi" };
+    const sent = async (id: Compat, model: string, messages: ModelMessage[]) => {
+      const { provider, requests } = compat(id, sse([start(model), ...text(0, "feito"), ...end("end_turn", {})]));
+      await provider.stream(request({ model, messages, effort: "medium" }), quiet);
+      return requests[0]?.body;
+    };
+    for (const model of ["deepseek-flash", "deepseek-v4-pro"]) {
+      // Claude's step, with its thinking or without any; then with DeepSeek's own steps after it.
+      for (const messages of [
+        [asked, ...step("t1", thought("anthropic"))],
+        [asked, ...step("t1")],
+        [asked, ...step("t1", thought("anthropic")), ...step("t2", thought("deepseek"))],
+      ]) {
+        const body = await sent("deepseek", model, messages);
+        expect(body?.thinking).toEqual({ type: "disabled" });
+        expect(body).not.toHaveProperty("output_config");
+      }
+      // Its own run, a first turn and a conversation without tools think as ever.
+      for (const messages of [
+        [asked, ...step("t1", thought("deepseek")), ...step("t2", thought("deepseek"))],
+        [asked],
+        [asked, { role: "assistant" as const, content: [{ type: "text" as const, text: "olá" }] }, asked],
+      ]) {
+        const body = await sent("deepseek", model, messages);
+        expect(body).not.toHaveProperty("thinking");
+        expect(body?.output_config).toEqual({ effort: "high" });
+      }
+    }
+    // Nobody else says it refuses them.
+    expect(await sent("minimax", "MiniMax-M3", [asked, ...step("t1", thought("anthropic"))])).not.toHaveProperty(
+      "thinking",
+    );
   });
 
   test("pictures: DeepSeek Flash sees a tool result's picture, its PDF stays a note; DeepSeek V4 Pro keeps the note", async () => {

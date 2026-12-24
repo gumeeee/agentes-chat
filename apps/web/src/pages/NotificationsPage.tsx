@@ -222,6 +222,7 @@ function sourceOf(t: TFunction, n: AppNotification, channelName: (id: string) =>
       cause === "sign_in" ||
       cause === "sign_in_soon" ||
       cause === "sign_in_hold" ||
+      cause === "no_credit" ||
       cause === "budget_out" ||
       cause === "budget_low" ||
       cause === "plan_limit"

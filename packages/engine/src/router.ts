@@ -40,6 +40,7 @@ import type { MachineCaller } from "./machine-hub";
 import { wakeForRuns } from "./machine-wake";
 import { AGENT_CHIME_IN_MAX_HOP, getMessage, type Message, type ReplyRef } from "./messages";
 import { firstWord, fold, type Nameable, namesIn } from "./names-in";
+import { reserveFor } from "./no-credit";
 import { agentOnlyNoticeSql } from "./notices";
 import { LEAD } from "./reply-policy";
 import { isRightHand, RIGHT_HAND_AUTO, RIGHT_HAND_ROUTING_ABOUT, rightHandReaches } from "./right-hand";
@@ -644,8 +645,9 @@ export async function cheapModelForOrg(db: Database, orgId: string, perProvider:
 
 /**
  * The provider of an organization's own model calls: its default key's, else
- * its newest key's, else Anthropic (the platform key). Also the line an agent
- * on "Automático" without a key of its own picks from. Cached with the org's
+ * its newest key's, else Anthropic (the platform key). While that one's key is out
+ * of credit it is the server's reserve (`reserveFor`, ADR 0902). Also the line an
+ * agent on "Automático" without a key of its own picks from. Cached with the org's
  * default keys (`invalidateDefaults` drops both on any key or settings change).
  */
 export async function orgModelProvider(db: Executor, orgId: string): Promise<string> {
@@ -658,14 +660,17 @@ export async function orgModelProvider(db: Executor, orgId: string): Promise<str
         eq(schema.providerCredentials.id, organizationSettings.defaultCredentialId),
       )
       .where(and(eq(organizationSettings.orgId, orgId), isNull(schema.providerCredentials.revokedAt)));
-    if (settings?.provider) return settings.provider;
-    const [newest] = await db
-      .select({ provider: schema.providerCredentials.provider })
-      .from(schema.providerCredentials)
-      .where(and(eq(schema.providerCredentials.orgId, orgId), isNull(schema.providerCredentials.revokedAt)))
-      .orderBy(desc(schema.providerCredentials.createdAt))
-      .limit(1);
-    return newest?.provider ?? "anthropic";
+    let own = settings?.provider;
+    if (!own) {
+      const [newest] = await db
+        .select({ provider: schema.providerCredentials.provider })
+        .from(schema.providerCredentials)
+        .where(and(eq(schema.providerCredentials.orgId, orgId), isNull(schema.providerCredentials.revokedAt)))
+        .orderBy(desc(schema.providerCredentials.createdAt))
+        .limit(1);
+      own = newest?.provider ?? "anthropic";
+    }
+    return (await reserveFor(db, orgId, own)) ?? own;
   })) as string;
 }
 

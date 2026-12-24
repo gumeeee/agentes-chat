@@ -5762,6 +5762,7 @@
       "sign_in_other": "{{names}}のサインインが切れました。",
       "sign_in_soon_other": "{{names}}のサインインは3日以内に切れます。その前にもう一度サインインしてください。",
       "sign_in_hold_other": "Claudeが{{names}}を保留にしました。異議を申し立てるか、エージェントに別のアカウントを選んでください。",
+      "no_credit": "{{names}}のクレジットがありません。そちらでクレジットを追加するか、別のキーを使ってください。",
       "connector_other": "{{names}}の再接続が必要です。",
       "mailbox_other": "メールボックス {{names}} の再接続が必要です。",
       "database_other": "データベース {{names}} の再接続が必要です。",

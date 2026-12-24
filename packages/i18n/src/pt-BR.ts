@@ -6504,6 +6504,8 @@ export const ptBR = {
       sign_in_hold_one: "O Claude colocou {{names}} em espera. Recorra, ou escolha outra conta para os agentes dela.",
       sign_in_hold_other:
         "O Claude colocou {{names}} em espera. Recorra, ou escolha outras contas para os agentes delas.",
+      /** An AI key its provider refuses for want of credit (`names`: the provider, with the key's name). */
+      no_credit: "Sem crédito no {{names}}. Adicione crédito lá ou use outra chave.",
       connector_one: "{{names}} precisa ser reconectado.",
       connector_other: "{{names}} precisam ser reconectados.",
       mailbox_one: "A caixa de email {{names}} precisa ser reconectada.",

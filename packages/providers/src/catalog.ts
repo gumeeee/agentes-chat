@@ -35,9 +35,10 @@ export interface ProviderInfo {
   /**
    * Another company's Anthropic-compatible endpoint, sent only what it takes
    * (`createAnthropicProvider`). `toolChoiceAny`: it honors `tool_choice: any`
-   * with thinking off, so structured output can force its tool.
+   * with thinking off, so structured output can force its tool. `ownThinking`:
+   * while it thinks it refuses tool calls sent back without its own thinking.
    */
-  compat?: { toolChoiceAny: boolean };
+  compat?: { toolChoiceAny: boolean; ownThinking?: true };
 }
 
 /**
@@ -53,7 +54,8 @@ export const PROVIDERS = {
     label: "DeepSeek",
     protocol: "anthropic",
     baseURL: "https://api.deepseek.com/anthropic",
-    compat: { toolChoiceAny: true },
+    // A 400 for tool calls without it (api-docs.deepseek.com/guides/anthropic_api, read 2026-12-23).
+    compat: { toolChoiceAny: true, ownThinking: true },
   },
   moonshot: {
     label: "Kimi",

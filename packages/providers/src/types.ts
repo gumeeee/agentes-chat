@@ -344,16 +344,18 @@ const NO_MODEL =
 
 /**
  * The cause in a failure's status and words, or null when they name none. The words come first for credit: OpenAI
- * says it on a 429, Claude on a 400 and OpenRouter on a 403 (a key's own limit).
+ * says it on a 429, Claude on a 400 and OpenRouter on a 403 (a key's own limit). Not in an outage, whose words may be
+ * of an account behind the provider's.
  */
 export function providerCause(error: Pick<ProviderError, "status" | "message" | "said">): ProviderCause | null {
   const { status = 0 } = error;
   const words = `${error.said ?? ""} ${error.message}`;
-  if (status === 402 || NO_CREDIT.test(words)) return "no_credit";
+  // OpenRouter's 403 is also its moderation refusing the text: no key fixes that, its words say why.
+  if (status === 403 && /moderation|flagged/i.test(words)) return null;
+  if (status === 402 || (status < 500 && NO_CREDIT.test(words))) return "no_credit";
   if (status === 401 || BAD_KEY.test(words)) return "invalid_key";
   if (status === 404 || NO_MODEL.test(words)) return "model_unavailable";
-  // OpenRouter's 403 is also its moderation refusing the text: no key fixes that, its words say why.
-  if (status === 403) return /moderation|flagged/i.test(words) ? null : "no_access";
+  if (status === 403) return "no_access";
   if (status === 429 || /rate.?limit|too many requests/i.test(words)) return "rate_limit";
   if (status === 408 || status === 504 || status === 524 || /timed? ?out/i.test(words)) return "timeout";
   if (status >= 500 || /overloaded/i.test(words)) return "down";

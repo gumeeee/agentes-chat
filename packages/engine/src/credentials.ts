@@ -63,6 +63,7 @@ import {
 } from "./errors";
 import { getOrMake } from "./format";
 import type { KeyCheck, ModelGateway } from "./gateway";
+import { clearNoCredit } from "./no-credit";
 import { requirePermission } from "./organizations";
 import { firstIn, productEvent } from "./product-events";
 import { orgModelProvider } from "./router";
@@ -674,7 +675,7 @@ export async function makeDefaultCredential(db: Database, actorId: string, orgId
 }
 
 /** The workspace's default keys: per provider, plus the legacy single default. */
-export async function defaultCredentials(db: Database, orgId: string) {
+export async function defaultCredentials(db: Executor, orgId: string) {
   const [row] = await db
     .select({
       id: schema.organizationSettings.defaultCredentialId,
@@ -851,7 +852,7 @@ export async function decryptCredential(
   provider: ProviderId;
   apiKey: string;
   workspaceId?: string;
-  options?: { organization?: string; project?: string; endpoint?: StoredEndpoint };
+  options?: CredentialRow["options"];
 } | null> {
   const row = await usableCredentialRow(db, orgId, credentialId);
   if (!row) return null;
@@ -952,6 +953,8 @@ export async function rotateCredential(
     )
     .returning();
   if (!row) throw new NotFoundError("Credential not found");
+  // Refused for want of credit (ADR 0902) was the old secret.
+  await clearNoCredit(db, orgId, credentialId);
   await auditCredential(db, orgId, actorId, "credential.key_changed", row);
   caches.credentials.delete(`${orgId}:${credentialId}`);
   invalidateDefaults(orgId);

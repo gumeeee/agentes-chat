@@ -7,6 +7,7 @@ import { publishDelivery } from "./delivery";
 import { publishRoutineRuns } from "./events";
 import { deliverRoutineReport, routineDeliveryBlock } from "./hand-off";
 import { releaseRoutineEmails } from "./mail/inbound";
+import { failedForCredit } from "./no-credit";
 import { notifyRoutineFailed, notifyRoutineFinished, resolveRoutineTrouble } from "./notification-producers";
 import { enqueue } from "./outbox";
 import { lodiFor, lodiSwitches, saidKey, saidOnce } from "./right-hand-proactive";
@@ -348,7 +349,9 @@ export async function endRoutineRun(
  * What follows a routine run's end (ADR 0053 §6): a good run (reported or silent) resets the failure
  * streak and resolves its failure and outage notifications; a failure counts in `failures_in_row`
  * (the first after a good run notifies once, with its coded reason for the app to say, unless the right hand tries
- * it once more first: `tellsRoutineFailure`; the fifth in a row pauses the routine: `failing`); the emails of an email run that didn't finish are released to
+ * it once more first: `tellsRoutineFailure`; the fifth in a row pauses the routine: `failing`), unless the
+ * workspace's AI key was out of credit (`failedForCredit`): that is neither counted nor told here (`team_watch` tells
+ * who can add some), and the routine runs again at its next slot; the emails of an email run that didn't finish are released to
  * the next run (§6.8), a webhook run's calls go back to its line (`releaseHookCalls`); and the event run gathered while it worked starts (§6.3). A widget's routine (ADR 0135 §5)
  * tells its widget first (`widgetRoutineEnded`): an end without data counts as a failure, and its widget's own
  * `widget_failed` replaces the routine's notification. Never throws into the ending.
@@ -368,7 +371,7 @@ export async function afterRoutineRunEnded(
     if (status === "reported" || status === "silent") {
       await db.update(routines).set({ failuresInRow: 0 }).where(eq(routines.id, ended.routineId));
       await resolveRoutineTrouble(deps, ended.orgId, ended.routineId).catch(() => {});
-    } else if (status === "failed") {
+    } else if (status === "failed" && !(await failedForCredit(db, ended))) {
       const [r] = await db
         .update(routines)
         .set({ failuresInRow: sql`${routines.failuresInRow} + 1` })
