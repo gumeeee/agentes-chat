@@ -157,7 +157,7 @@ async function reportsWorld(options: Options) {
   });
   await w.say("@kai faz o relatório");
   await w.settle();
-  const kindOf = (kind: string) =>
+  const kindOf = (kind: "file" | "spreadsheet") =>
     w.db
       .select()
       .from(schema.artifacts)
