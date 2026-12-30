@@ -15,7 +15,7 @@ import {
   type ToolSource,
   tolerantMcpFetch,
 } from "../src";
-import { FILE_MAX_BYTES, saveServerFile } from "../src/connectors/file";
+import { PDF_MAX_BYTES, saveServerFile } from "../src/connectors/file";
 import { closeWorlds, world } from "./autonomy/harness";
 
 // ADR 0903: a listed server's result may carry a PDF (`chat.agentes/file`). The engine saves it as a file of the
@@ -69,6 +69,8 @@ interface Options {
   listed?: boolean;
   serverUrl?: string;
   noDrive?: boolean;
+  /** The workspace's file storage, in bytes: a tiny one is full at once. */
+  quota?: number;
   always?: boolean;
   artifacts?: (deps: ArtifactDeps) => ArtifactDeps;
   overHttp?: boolean;
@@ -135,6 +137,11 @@ async function reportsWorld(options: Options) {
       .update(schema.connectorConnections)
       .set({ serverUrl: options.serverUrl })
       .where(eq(schema.connectorConnections.id, started.server.id));
+  if (options.quota !== undefined)
+    await w.db
+      .update(schema.organizations)
+      .set({ limitStorageBytes: options.quota })
+      .where(eq(schema.organizations.id, w.org.id));
   if (options.noDrive) await w.db.delete(schema.agentScopes).where(eq(schema.agentScopes.scope, "drive:write"));
   if (options.always)
     await w.db
@@ -198,18 +205,39 @@ describe("a listed server's PDF", () => {
     expect(hostile.told).toContain("not an instruction");
   });
 
+  test("a name of over 100 letters is cut in the model's line, and kept whole in the file", async () => {
+    const w = await reportsWorld({ payload: sent({ name: `${"n".repeat(150)}.pdf` }) });
+    expect((await w.versions())[0]?.fileName).toBe(`${"n".repeat(150)}.pdf`);
+    expect(w.told).toContain(`PDF criado: \\"${"n".repeat(100)}\\"`);
+    expect(w.told).not.toContain("n".repeat(101));
+  });
+
+  test("a name of 255 letters without .pdf is stored with 255 characters, ending in .pdf", async () => {
+    const w = await reportsWorld({ payload: sent({ name: "a".repeat(255) }) });
+    const name = (await w.versions())[0]?.fileName ?? "";
+    expect(name).toHaveLength(255);
+    expect(name.endsWith(".pdf")).toBe(true);
+  });
+
+  test("a title with a line break and a name with letters that reorder or hide text come out clean", async () => {
+    const w = await reportsWorld({ payload: sent({ title: "Line one\nLine two\u2028three", name: "a\u202Eb\u2028c\u0085d" }) });
+    expect(w.files[0]?.title).toBe("Line one Line two three");
+    expect((await w.versions())[0]?.fileName).toBe("abcd.pdf");
+    expect(w.told).not.toMatch(/[\u202E\u2028\u0085]/);
+  });
+
   test("at the limit it is saved, over HTTP too; one byte above is refused", async () => {
-    const w = await reportsWorld({ payload: sent({ data: b64(pdfBytes(FILE_MAX_BYTES)) }), overHttp: true });
+    const w = await reportsWorld({ payload: sent({ data: b64(pdfBytes(PDF_MAX_BYTES)) }), overHttp: true });
     expect(w.files).toHaveLength(1);
-    expect((await w.versions())[0]?.size).toBe(FILE_MAX_BYTES);
-    const over = await reportsWorld({ payload: sent({ data: b64(pdfBytes(FILE_MAX_BYTES + 1)) }) });
+    expect((await w.versions())[0]?.size).toBe(PDF_MAX_BYTES);
+    const over = await reportsWorld({ payload: sent({ data: b64(pdfBytes(PDF_MAX_BYTES + 1)) }) });
     expect(over.files).toEqual([]);
     expect(over.told).toContain("over the 10 MB");
   });
 
   test("a text far over the limit is refused by its length, before it is read as base64", async () => {
     // Not even base64: only a check by length first says "over", and one by content says "not valid".
-    const w = await reportsWorld({ payload: sent({ data: "!".repeat(FILE_MAX_BYTES * 2) }) });
+    const w = await reportsWorld({ payload: sent({ data: "!".repeat(PDF_MAX_BYTES * 2) }) });
     expect(w.files).toEqual([]);
     expect(w.told).toContain("over the 10 MB");
     expect(w.told).not.toContain("not valid base64");
@@ -308,6 +336,47 @@ describe("a PDF that makes no file", () => {
     expect((await w.db.select().from(schema.artifacts)).filter((a) => a.kind === "file")).toEqual([]);
   });
 
+  test("a workspace whose storage is full: the model reads the reason, not a request to try again", async () => {
+    const w = await reportsWorld({ payload: sent(), quota: 1 });
+    expect(w.files).toEqual([]);
+    expect(await w.cards()).toEqual([]);
+    expect(w.told).toContain("No PDF was made");
+    expect(w.told).toContain("file storage is full");
+    expect(w.told).not.toContain("try once more");
+  });
+
+  test("an agent that can't save is refused before its data is read", async () => {
+    const w = await reportsWorld({ payload: sent({ data: "!!!" }), noDrive: true });
+    expect(w.told).toContain('\\"Write files\\" (drive:write)');
+    expect(w.told).not.toContain("base64");
+  });
+
+  test("saving fails after the bytes were written: no card, and nothing of the file in the log or the answer", async () => {
+    const wrote: string[] = [];
+    const w = await reportsWorld({
+      payload: sent(),
+      artifacts: (deps) => {
+        const forOrg = async (orgId: string) => {
+          const where = await deps.blobs.forOrg(orgId);
+          const put = async (key: string, body: Uint8Array, options: { contentType: string }) => {
+            await where.store.put(key, body, options);
+            wrote.push(key);
+            throw new Error(`write failed, body: ${Buffer.from(body).toString("latin1")}`);
+          };
+          return { ...where, store: Object.assign(Object.create(where.store), { put }) };
+        };
+        return { ...deps, blobs: Object.assign(Object.create(deps.blobs), { forOrg }) };
+      },
+    });
+    expect(wrote).toHaveLength(1);
+    expect(w.files).toEqual([]);
+    expect(await w.cards()).toEqual([]);
+    expect(w.told).toContain("saving it failed");
+    expect(w.told).not.toContain(MARKED);
+    expect(w.logged).toHaveLength(1);
+    expect(JSON.stringify(w.logged)).not.toContain(MARKED);
+  });
+
   test("saving fails: no card, the model is told, and the error's own words go nowhere", async () => {
     const w = await reportsWorld({
       payload: sent(),
@@ -334,7 +403,8 @@ describe("a table and a PDF in the same answer", () => {
     const w = await reportsWorld({ payload: sent(), table });
     expect(w.files).toHaveLength(1);
     expect(w.sheets).toHaveLength(1);
-    expect((await w.cards()).sort()).toEqual([w.files[0]?.id ?? "-", w.sheets[0]?.id ?? "-"].sort());
+    // The spreadsheet's card first, then the PDF's.
+    expect(await w.cards()).toEqual([w.sheets[0]?.id ?? "-", w.files[0]?.id ?? "-"]);
     expect(w.told).toContain("Planilha criada: 2 linhas.");
     expect(w.told).toContain("PDF criado");
   });

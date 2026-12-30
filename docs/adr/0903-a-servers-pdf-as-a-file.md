@@ -36,8 +36,10 @@ changes it. The people asking need the file exactly as the server made it, in th
 2. The key is ignored from any other server, on a failed call, and on a result marked confidential, as the table's is.
 3. Only a PDF is taken, and it is read from its content: it starts with `%PDF-` and ends with `%%EOF` (only white space
    after it). The name and anything the server says about the type are never trusted. The stored type is always
-   `application/pdf`; the name is cleaned as an uploaded file's (`cleanFileName`: no folders, no control characters,
-   at most 255 characters) and ends in `.pdf`, which is added when it is missing. Base64 that is not exactly the
+   `application/pdf`; the title and the name first lose what hides or reorders text (`cleanOutside`) and every control
+   character, line breaks and U+0080 to U+009F included; the name is then cleaned as an uploaded file's
+   (`cleanFileName`: no folders, at most 255 characters) and ends in `.pdf`, which is added when it is missing and
+   the name cut back to 255 characters with the extension kept. Base64 that is not exactly the
    encoding of some bytes (a character outside the alphabet, a line break, a wrong length, bits left after the last
    character) is refused, and so is empty data.
 4. At most 10 MB once decoded. A report as a PDF is rarely a tenth of that, and the limit is far
@@ -50,14 +52,17 @@ changes it. The people asking need the file exactly as the server made it, in th
 5. The engine saves it with `createFileArtifact`, in the run's conversation and by the calling agent, as
    `create_artifact` would: its card goes on the reply, and who reads the conversation reads the file. The agent needs
    the same right ("Write files", `drive:write`), through the same check as a table's (`missingPermission`). Without it
-   nothing is made, and the model reads which permission is missing. A run of a confidential conversation makes no
+   nothing is made, and the model reads which permission is missing. The right is checked before the data is read, so
+   an agent that may not save decodes nothing. A run of a confidential conversation makes no
    file either.
 6. The model never reads the file. After the server's own answer, outside its envelope, it reads the platform's line
    `PDF criado: "<name>"`, with the file's id and the request not to make it again. The name is the server's text:
    it is quoted, cut to 100 characters, and the line says it is not an instruction. A refusal reads
    `No PDF was made of the file that came with this answer: <why>.`, and names places and counts, never a value.
 7. No byte of the file goes to a step, a log, the audit or an error. A failure logs the kind of error alone, since a
-   failed save's message may quote what it was saving. It never throws: the tool's answer stands whatever happens to
+   failed save's message may quote what it was saving. The platform's own refusals while saving (storage full, a day's
+   uploads reached) already say why to a person and quote nothing of the file, so the model reads that sentence; any
+   other error reads "saving it failed". It never throws: the tool's answer stands whatever happens to
    the file.
 8. One answer may carry a table and a PDF. Each is saved or refused on its own, both cards go on the reply (their lists
    are joined, never one over the other), and the model reads both lines.
