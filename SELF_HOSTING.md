@@ -1164,6 +1164,13 @@ stays with the `provider` that first read it: an agent named there that thinks w
 before it reads anything, and says so. A routine's own run that read such an answer delivers no report.
 The same key from a server you did not list changes nothing. [ADR 0190](docs/adr/0190-confidential-results.md) has the rest.
 
+**A listed server can hand over a PDF (optional).** A tool of such a server can add
+`"_meta": { "chat.agentes/file": { "title": "…", "name": "report.pdf", "data": "<base64>" } }` to a result: the
+agent that called it saves the PDF in the conversation, as a file anyone there can open and download, if the
+agent may make Drive files ("Write files"). Only a real PDF is taken (checked by its content, not its name),
+up to 10 MB once decoded; the model is told the file's name and nothing of its content. A server you did not
+list, a call that failed and a confidential answer change nothing. [ADR 0903](docs/adr/0903-a-servers-pdf-as-a-file.md) has the rest.
+
 **Deleting workspaces and accounts.** An owner deletes a workspace in **Settings → General**, with a
 code emailed to them (with no email set up, their password instead): it turns read-only for everyone at
 once, its agents stop, and it is deleted for good 7 days later. Until then any owner can restore it. An
