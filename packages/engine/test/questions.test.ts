@@ -201,25 +201,49 @@ describe("ask_user", () => {
     });
   }
 
-  test("an answer that also names another agent: the one that asked goes on, the other gets a run of its own", async () => {
+  for (const byJob of [false, true]) {
+    test(`an answer that also names another agent: the one that asked goes on, the other gets a run of its own (${byJob ? "by the job" : "with the message"})`, async () => {
+      f = await setup({ askUser: true, reply });
+      const theo = await createAgent(
+        f.db,
+        f.owner.id,
+        f.org.id,
+        { name: "Theo", handle: "theo" },
+        { model: "claude-sonnet-5-5" },
+      );
+      await f.db.insert(schema.channelMembers).values({ orgId: f.org.id, channelId: f.general.id, agentId: theo.id });
+      await post("@dev deploy it");
+      await drainOutbox(f.db, f.handlers);
+      const body = "@dev production. @theo confere depois";
+      const author = { type: "person" as const, userId: f.owner.id };
+      const answer = byJob
+        ? await insertMessage(f.db, { orgId: f.org.id, channelId: f.general.id, author, body })
+        : await post(body);
+      await drainOutbox(f.db, f.handlers);
+      const [q] = await questions();
+      expect(q).toMatchObject({ status: "answered", agentId: f.agent.id });
+      const all = await runs();
+      expect(all.filter((r) => r.agentId === f.agent.id).map((r) => r.id)).toEqual([q?.runId ?? ""]);
+      expect(all.filter((r) => r.agentId === theo.id).map((r) => r.triggerMessageId)).toEqual([answer.id]);
+    });
+  }
+
+  test("Parar e mandar from someone else answers nothing: that run stops, and the message gets a run of its own", async () => {
     f = await setup({ askUser: true, reply });
-    const theo = await createAgent(
-      f.db,
-      f.owner.id,
-      f.org.id,
-      { name: "Theo", handle: "theo" },
-      { model: "claude-sonnet-5-5" },
-    );
-    await f.db.insert(schema.channelMembers).values({ orgId: f.org.id, channelId: f.general.id, agentId: theo.id });
+    const bia = await addMember(f.db, f.org.id, "admin", "bia");
+    await addChannelMember(f.db, f.owner.id, f.org.id, f.general.id, { userId: bia.id });
     await post("@dev deploy it");
     await drainOutbox(f.db, f.handlers);
-    const answer = await post("@dev production. @theo confere depois");
+    const sent = await postPersonMessage({ db: f.db, pubsub: f.pubsub }, bia.id, f.org.id, f.general.id, {
+      body: "@dev me manda a planilha V2-TESTE",
+      steer: "now",
+    });
     await drainOutbox(f.db, f.handlers);
-    const [q] = await questions();
-    expect(q).toMatchObject({ status: "answered", agentId: f.agent.id });
+    expect((await questions())[0]).toMatchObject({ status: "canceled", answer: null });
     const all = await runs();
-    expect(all.filter((r) => r.agentId === f.agent.id).map((r) => r.id)).toEqual([q?.runId ?? ""]);
-    expect(all.filter((r) => r.agentId === theo.id).map((r) => r.triggerMessageId)).toEqual([answer.id]);
+    expect(all.find((r) => r.triggerMessageId !== sent.id)?.status).toBe("canceled");
+    expect(all.filter((r) => r.triggerMessageId === sent.id).map((r) => r.status)).toEqual(["done"]);
+    expect(lastText(f.provider.calls.at(-1)?.request as ModelRequest)).toContain("V2-TESTE");
   });
 
   test("a quote of another agent answers the question only when it names the agent that asked", async () => {

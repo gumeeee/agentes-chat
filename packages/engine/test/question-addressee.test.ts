@@ -161,6 +161,19 @@ describe("a question for one person", () => {
     expect((await f.db.select().from(schema.agentRuns)).every((r) => r.status === "done")).toBe(true);
   });
 
+  test("nor in a channel's main timeline: naming the agent gets a run of its own and answers nothing", async () => {
+    const { bia } = await setupRoom();
+    await say(f.owner.id, ask({ question: "Qual foi o combinado?", person: "bia" }));
+    const said = await say(f.owner.id, "@dev enquanto isso, qual o status?");
+
+    const runs = await f.db.select().from(schema.agentRuns);
+    expect(runs.map((r) => [r.triggerMessageId === said.id, r.status]).sort()).toEqual([
+      [false, "waiting_input"],
+      [true, "done"],
+    ]);
+    expect((await questions())[0]).toMatchObject({ status: "open", answer: null, requestedForUserId: bia.id });
+  });
+
   const leaving: [string, (userId: string) => Promise<unknown>][] = [
     [
       "leaves the channel",

@@ -893,7 +893,17 @@ export async function insertMessageWithRuns(
    * `part`: one of an agent's long text's messages (`insertLongAgentMessage`): only the first notifies and only the
    * last is routed and assessed, so the reply rings and routes once; a part's own mentions still do both.
    */
-  options: { startRuns: boolean; deliver?: boolean; handled?: boolean; part?: { first: boolean; last: boolean } },
+  /**
+   * `stopping`: the runs this message stops ("Parar e mandar", `othersRunsToStop`). It answers none of their questions,
+   * which end with them, so it starts a run of its own.
+   */
+  options: {
+    startRuns: boolean;
+    deliver?: boolean;
+    handled?: boolean;
+    part?: { first: boolean; last: boolean };
+    stopping?: string[];
+  },
 ): Promise<{
   message: PostedMessage;
   /** `replyInThread`: it answers under the message (ADR 0214). */
@@ -964,6 +974,7 @@ export async function insertMessageWithRuns(
   const deliver = speaker && options.deliver !== false && !mediaOnly;
   // Only a person's reply answers an agent's question.
   const answers = deliver && person;
+  const stopping = `{${(options.stopping ?? []).join(",")}}`;
   // Agents the person only referenced (`classifyAddressees`): mentioned, but no run and no steering.
   const referenced = `{${(person ? referencedOf(input.meta ?? {}) : []).filter((v) => UUID.test(v)).join(",")}}`;
   // A quote reply to an agent's message is for that agent (`replyRefFor` wrote it, never the client), and so is a
@@ -1098,7 +1109,7 @@ export async function insertMessageWithRuns(
           and exists (select 1 from fresh) and q.id = (
             select oq.id from ${agentQuestions} oq
             where oq.org_id = ${input.orgId}::uuid and oq.channel_id = ${input.channelId}::uuid
-              and oq.status = 'open' and oq.expires_at > now()
+              and oq.status = 'open' and oq.expires_at > now() and oq.run_id <> all(${stopping}::uuid[])
               and oq.thread_id is not distinct from ${threadId}::uuid
               and (oq.requested_for_user_id is null or oq.requested_for_user_id = ${userId})
               -- In a channel's main timeline many talk at once: who it is for or who asked the agent answers it,
@@ -1723,7 +1734,7 @@ export async function postPersonMessage(
         ...(await insertMessageWithRuns(
           deps.db,
           sent,
-          input.quiet ? { startRuns: false, deliver: false, handled: true } : { startRuns: true },
+          input.quiet ? { startRuns: false, deliver: false, handled: true } : { startRuns: true, stopping: toStop },
         )),
         card: null,
       };

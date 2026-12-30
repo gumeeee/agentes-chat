@@ -877,7 +877,7 @@ export function createJobHandlers(deps: JobDeps): JobHandlers {
               ).map((r) => r.agentId)
             : [];
         const questionId = message.meta.answersQuestionId;
-        const asked =
+        const askers =
           typeof questionId === "string"
             ? (
                 await deps.db
@@ -886,7 +886,7 @@ export function createJobHandlers(deps: JobDeps): JobHandlers {
                   .where(and(eq(schema.agentQuestions.orgId, message.orgId), eq(schema.agentQuestions.id, questionId)))
               ).map((q) => q.agentId)
             : [];
-        const skip = new Set([...referenced, ...steered, ...asked]);
+        const skip = new Set([...referenced, ...steered, ...askers]);
         await dispatchMentions(deps.db, input, {
           maxHops: deps.maxHops,
           ...(skip.size > 0 ? { onlyAgentIds: message.mentionedAgentIds.filter((id) => !skip.has(id)) } : {}),
