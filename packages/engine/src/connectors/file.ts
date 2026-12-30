@@ -66,8 +66,7 @@ function readPdf(payload: unknown): Pdf | string {
   // By the string, before anything is decoded: a huge send costs no memory here.
   if (data.length > MAX_BASE64_CHARS) return `its data is over the ${PDF_MAX_BYTES / 1024 / 1024} MB a PDF may take`;
   if (data.length % 4 !== 0) return "its data is not valid base64 text";
-  if (decodedSize(data) > PDF_MAX_BYTES)
-    return `its data is over the ${PDF_MAX_BYTES / 1024 / 1024} MB a PDF may take`;
+  if (decodedSize(data) > PDF_MAX_BYTES) return `its data is over the ${PDF_MAX_BYTES / 1024 / 1024} MB a PDF may take`;
   const bytes = Buffer.from(data, "base64");
   // The decoder skips what isn't base64 and the bits after the last character: the text must be exactly its own decoding.
   if (bytes.toString("base64") !== data) return "its data is not valid base64 text";
@@ -130,7 +129,8 @@ export async function saveServerFile(
   } catch (error) {
     deps.log?.warn("a server's PDF was not saved", { ...from, error: error instanceof Error ? error.name : "unknown" });
     // Our own refusals (storage full, a day's uploads) already say why to a person, and quote nothing of the file.
-    if (error instanceof ConflictError || error instanceof ValidationError) return refused(error.message.replace(/\.$/, ""));
+    if (error instanceof ConflictError || error instanceof ValidationError)
+      return refused(error.message.replace(/\.$/, ""));
     // Any other error's message may quote what it was saving, so only the kind of error is told or logged.
     return refused("saving it failed. Tell the people, and try once more if they need it");
   }

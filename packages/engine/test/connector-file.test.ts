@@ -220,7 +220,9 @@ describe("a listed server's PDF", () => {
   });
 
   test("a title with a line break and a name with letters that reorder or hide text come out clean", async () => {
-    const w = await reportsWorld({ payload: sent({ title: "Line one\nLine two\u2028three", name: "a\u202Eb\u2028c\u0085d" }) });
+    const w = await reportsWorld({
+      payload: sent({ title: "Line one\nLine two\u2028three", name: "a\u202Eb\u2028c\u0085d" }),
+    });
     expect(w.files[0]?.title).toBe("Line one Line two three");
     expect((await w.versions())[0]?.fileName).toBe("abcd.pdf");
     expect(w.told).not.toMatch(/[\u202E\u2028\u0085]/);
