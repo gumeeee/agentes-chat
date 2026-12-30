@@ -95,7 +95,7 @@ async function storedRows(deps: ArtifactDeps, orgId: string, fileId: string): Pr
 }
 
 /** Why the calling agent may not make a Drive file ("Write files", as `create_artifact`), or null when it may. */
-async function missingPermission(ctx: ToolContext): Promise<string | null> {
+export async function missingPermission(ctx: ToolContext): Promise<string | null> {
   // The confidential lock (ADR 0190): nothing of such a conversation becomes a file.
   if (ctx.confidential) return "this conversation holds confidential text, so nothing in it becomes a file";
   // The same table as the gateway's for `create_artifact`: a call that asks a person asks, and here nobody can be

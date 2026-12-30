@@ -48,6 +48,7 @@ import {
   syncCustomTools,
   type ToolAccess,
 } from "./custom";
+import { FILE_META_KEY, saveServerFile } from "./file";
 import { auditLabel, personalTool, usableConnections } from "./personal";
 import { applyToolPins } from "./pins";
 import { type ComposioWay, composioAction, presetForServer } from "./presets";
@@ -798,22 +799,22 @@ export function createConnectorToolSource(
             }).catch(() => {});
           }
           // A listed server's table becomes a file here (ADR 0901): only its count goes on, never its rows.
-          const table =
-            vouched &&
-            !result.isError &&
-            result.meta?.[CONFIDENTIAL_META_KEY] !== true &&
-            result.meta?.[TABLE_META_KEY] !== undefined
-              ? await saveServerTable(
-                  deps,
-                  ctx,
-                  { serverId: connection.id, tool: tool.name },
-                  result.meta[TABLE_META_KEY],
-                )
-              : null;
+          // So does its PDF (ADR 0903). Each is saved or refused on its own: one failing never stops the other.
+          const counts = vouched && !result.isError && result.meta?.[CONFIDENTIAL_META_KEY] !== true;
+          const from = { serverId: connection.id, tool: tool.name };
+          const made = [
+            counts && result.meta?.[TABLE_META_KEY] !== undefined
+              ? await saveServerTable(deps, ctx, from, result.meta[TABLE_META_KEY])
+              : null,
+            counts && result.meta?.[FILE_META_KEY] !== undefined
+              ? await saveServerFile(deps, ctx, from, result.meta[FILE_META_KEY])
+              : null,
+          ].filter((m) => m !== null);
+          const cards = made.flatMap((m) => (Array.isArray(m.data.artifacts) ? m.data.artifacts : []));
           return {
             content: result.content,
             isError: result.isError,
-            ...(table ? { note: table.note } : {}),
+            ...(made.length > 0 ? { note: made.map((m) => m.note).join("\n") } : {}),
             ...(result.images ? { images: result.images } : {}),
             data: {
               connector: "custom",
@@ -830,7 +831,8 @@ export function createConnectorToolSource(
               result.meta?.[CHOICES_META_KEY] !== undefined
                 ? { choicesCard: result.meta[CHOICES_META_KEY] }
                 : {}),
-              ...table?.data,
+              // The cards of the table and of the PDF together, never one over the other.
+              ...(cards.length > 0 ? { artifacts: cards } : {}),
             },
             // Only a listed server's word counts: any other could lock a run by saying so.
             ...(vouched && result.meta?.[CONFIDENTIAL_META_KEY] === true ? { confidential: true as const } : {}),
