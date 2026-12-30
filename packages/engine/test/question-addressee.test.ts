@@ -234,6 +234,8 @@ describe("a question that doesn't say who it is for", () => {
   test("it names two people, or nobody: anyone here answers, as ever", async () => {
     const { bia } = await setupRoom();
     await say(bia.id, ask({ question: "Bia e ana, qual foi o combinado?" }));
+    // Answered first: while it waits, a message that names the agent is its answer, not a request of its own.
+    await say(bia.id, "foi sexta");
     await say(f.owner.id, ask({ question: "Qual ambiente?" }));
     expect((await questions()).map((q) => q.requestedForUserId)).toEqual([null, null]);
   });

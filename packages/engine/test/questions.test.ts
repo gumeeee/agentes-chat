@@ -177,6 +177,51 @@ describe("ask_user", () => {
     ]);
   });
 
+  for (const who of ["the person who asked", "someone else"]) {
+    test(`an answer that names the agent, from ${who}: the run that asked gets it once, and no other starts`, async () => {
+      f = await setup({ askUser: true, reply });
+      const bia = await addMember(f.db, f.org.id, "member", "Bia Teste");
+      await addChannelMember(f.db, f.owner.id, f.org.id, f.general.id, { userId: bia.id });
+      await post("@dev deploy it");
+      await drainOutbox(f.db, f.handlers);
+      const body = "@dev production, e publica também a versão V2-TESTE";
+      const author = who === "someone else" ? bia.id : f.owner.id;
+      await postPersonMessage({ db: f.db, pubsub: f.pubsub }, author, f.org.id, f.general.id, { body });
+      await drainOutbox(f.db, f.handlers);
+      const [q] = await questions();
+      expect(q).toMatchObject({ status: "answered", answer: body, answeredByUserId: author });
+      expect((await runs()).map((r) => [r.id, r.status])).toEqual([[q?.runId ?? "", "done"]]);
+      const told = f.provider.calls.at(-1)?.request as ModelRequest;
+      expect(lastText(told)).toContain(`The person answered: ${body}`);
+      // It replies to who wrote, not to who asked it before.
+      expect(lastText(told)).toContain(`Your reply is for ${who === "someone else" ? "Bia Teste" : f.owner.name}`);
+      expect(JSON.stringify(told.messages).split("V2-TESTE")).toHaveLength(2);
+      // No other run took care of what it was just answered.
+      expect(JSON.stringify(told.messages)).not.toContain("another run of yours answered these");
+    });
+  }
+
+  test("an answer that also names another agent: the one that asked goes on, the other gets a run of its own", async () => {
+    f = await setup({ askUser: true, reply });
+    const theo = await createAgent(
+      f.db,
+      f.owner.id,
+      f.org.id,
+      { name: "Theo", handle: "theo" },
+      { model: "claude-sonnet-5-5" },
+    );
+    await f.db.insert(schema.channelMembers).values({ orgId: f.org.id, channelId: f.general.id, agentId: theo.id });
+    await post("@dev deploy it");
+    await drainOutbox(f.db, f.handlers);
+    const answer = await post("@dev production. @theo confere depois");
+    await drainOutbox(f.db, f.handlers);
+    const [q] = await questions();
+    expect(q).toMatchObject({ status: "answered", agentId: f.agent.id });
+    const all = await runs();
+    expect(all.filter((r) => r.agentId === f.agent.id).map((r) => r.id)).toEqual([q?.runId ?? ""]);
+    expect(all.filter((r) => r.agentId === theo.id).map((r) => r.triggerMessageId)).toEqual([answer.id]);
+  });
+
   test("a quote of another agent answers the question only when it names the agent that asked", async () => {
     f = await setup({ askUser: true, reply });
     await post("@dev deploy it");
