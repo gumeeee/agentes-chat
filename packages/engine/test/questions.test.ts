@@ -8,6 +8,7 @@ import {
   ConflictError,
   cancelRun,
   createAgent,
+  createAgentRuns,
   dismissQuestion,
   drainOutbox,
   expireQuestions,
@@ -15,8 +16,10 @@ import {
   listMessages,
   openDm,
   postPersonMessage,
+  removeMember,
   ValidationError,
 } from "../src";
+import { runPrincipal } from "../src/authority";
 import { listNotifications } from "../src/notifications";
 import { resolveStaleQuestionNotifications } from "../src/questions";
 import { addMember, type Fixture, setup } from "./fixtures";
@@ -61,6 +64,21 @@ const post = (body: string, threadId?: string, channelId?: string) =>
     body,
     threadId,
   });
+
+const say = (userId: string, body: string) =>
+  postPersonMessage({ db: f.db, pubsub: f.pubsub }, userId, f.org.id, f.general.id, { body });
+
+/** A run of @dev that a routine's report woke: nobody is behind it. */
+const wakeByRoutine = async (text: string) => {
+  const report = await insertMessage(f.db, {
+    orgId: f.org.id,
+    channelId: f.general.id,
+    author: { type: "agent", agentId: f.agent.id, runId: null, hop: 0, stretchId: null },
+    body: text,
+    meta: { notice: { kind: "routine_handoff", text, refs: {} } },
+  });
+  await f.db.transaction((tx) => createAgentRuns(tx, report, [f.agent.id], "mention"));
+};
 
 const runs = () => f.db.select().from(schema.agentRuns);
 const questions = () => f.db.select().from(schema.agentQuestions);
@@ -177,29 +195,63 @@ describe("ask_user", () => {
     ]);
   });
 
-  for (const who of ["the person who asked", "someone else"]) {
-    test(`an answer that names the agent, from ${who}: the run that asked gets it once, and no other starts`, async () => {
+  // Nobody: a routine's report woke the run that asked.
+  for (const behind of ["who answers", "nobody"]) {
+    test(`an answer that names the agent, with ${behind} behind the run that asked: it gets it once, and no other starts`, async () => {
       f = await setup({ askUser: true, reply });
       const bia = await addMember(f.db, f.org.id, "member", "Bia Teste");
       await addChannelMember(f.db, f.owner.id, f.org.id, f.general.id, { userId: bia.id });
-      await post("@dev deploy it");
+      if (behind === "nobody") await wakeByRoutine("deploy it");
+      else await say(bia.id, "@dev deploy it");
       await drainOutbox(f.db, f.handlers);
       const body = "@dev production, e publica também a versão V2-TESTE";
-      const author = who === "someone else" ? bia.id : f.owner.id;
-      await postPersonMessage({ db: f.db, pubsub: f.pubsub }, author, f.org.id, f.general.id, { body });
+      await say(bia.id, body);
       await drainOutbox(f.db, f.handlers);
       const [q] = await questions();
-      expect(q).toMatchObject({ status: "answered", answer: body, answeredByUserId: author });
+      expect(q).toMatchObject({ status: "answered", answer: body, answeredByUserId: bia.id });
       expect((await runs()).map((r) => [r.id, r.status])).toEqual([[q?.runId ?? "", "done"]]);
       const told = f.provider.calls.at(-1)?.request as ModelRequest;
       expect(lastText(told)).toContain(`The person answered: ${body}`);
-      // It replies to who wrote, not to who asked it before.
-      expect(lastText(told)).toContain(`Your reply is for ${who === "someone else" ? "Bia Teste" : f.owner.name}`);
+      expect(lastText(told)).toContain("Your reply is for Bia Teste");
       expect(JSON.stringify(told.messages).split("V2-TESTE")).toHaveLength(2);
       // No other run took care of what it was just answered.
       expect(JSON.stringify(told.messages)).not.toContain("another run of yours answered these");
     });
   }
+
+  for (const behind of ["someone else", "someone who left"]) {
+    test(`an answer that names the agent, with ${behind} behind the run that asked: its author gets a run of their own too`, async () => {
+      f = await setup({ askUser: true, reply });
+      const [bia, caio] = [
+        await addMember(f.db, f.org.id, "member", "Bia Teste"),
+        await addMember(f.db, f.org.id, "member", "Caio Teste"),
+      ];
+      for (const { id: userId } of [bia, caio])
+        await addChannelMember(f.db, f.owner.id, f.org.id, f.general.id, { userId });
+      await say(caio.id, "@dev deploy it");
+      await drainOutbox(f.db, f.handlers);
+      if (behind === "someone who left") await removeMember(f.db, f.owner.id, f.org.id, caio.id);
+      const sent = await say(bia.id, "@dev production, e me manda a planilha V2-TESTE");
+      await drainOutbox(f.db, f.handlers);
+      const [q] = await questions();
+      expect(q).toMatchObject({ status: "answered", answeredByUserId: bia.id });
+      const own = (await runs()).filter((r) => r.id !== q?.runId);
+      expect(own.map((r) => [r.triggerMessageId, r.status])).toEqual([[sent.id, "done"]]);
+      // What she asks is never done in the other person's name.
+      expect(await runPrincipal(f.db, f.org.id, own[0]?.id ?? "")).toBe(`person:${bia.id}`);
+      expect(await runPrincipal(f.db, f.org.id, q?.runId ?? "")).toBe(`person:${caio.id}`);
+    });
+  }
+
+  test("a message that names an agent whose run failed with its question open still gets a run", async () => {
+    f = await setup({ askUser: true, reply });
+    await post("@dev deploy it");
+    await drainOutbox(f.db, f.handlers);
+    await f.db.update(schema.agentRuns).set({ status: "failed", finishedAt: new Date() });
+    const sent = await post("@dev publica a versão V2-TESTE");
+    await drainOutbox(f.db, f.handlers);
+    expect((await runs()).filter((r) => r.triggerMessageId === sent.id).map((r) => r.status)).toEqual(["done"]);
+  });
 
   for (const byJob of [false, true]) {
     test(`an answer that also names another agent: the one that asked goes on, the other gets a run of its own (${byJob ? "by the job" : "with the message"})`, async () => {

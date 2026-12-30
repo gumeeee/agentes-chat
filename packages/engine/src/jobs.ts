@@ -861,8 +861,9 @@ export function createJobHandlers(deps: JobDeps): JobHandlers {
       }
       if (message.mentionedAgentIds.length > 0) {
         // No-op unless inserted elsewhere; never the agents the person only referenced, nor the ones whose
-        // run in progress already took this message (steering), nor the one whose question it answered (that
-        // run goes on with it): once that run ends, a second one would answer the same message again.
+        // run in progress already took this message (steering), nor the one whose question it answered: that run
+        // goes on with it, and a second one would answer the same message again. Unless that run failed, or works
+        // for someone else: what this person asks runs in their own name (ADR 0053 §9, addendum of 2026-12-10).
         const referenced = referencedOf(message.meta);
         const steeredIds = Array.isArray(message.meta.steeredRunIds)
           ? message.meta.steeredRunIds.filter((v): v is string => typeof v === "string")
@@ -877,16 +878,23 @@ export function createJobHandlers(deps: JobDeps): JobHandlers {
               ).map((r) => r.agentId)
             : [];
         const questionId = message.meta.answersQuestionId;
-        const askers =
+        const [asked] =
           typeof questionId === "string"
-            ? (
-                await deps.db
-                  .select({ agentId: schema.agentQuestions.agentId })
-                  .from(schema.agentQuestions)
-                  .where(and(eq(schema.agentQuestions.orgId, message.orgId), eq(schema.agentQuestions.id, questionId)))
-              ).map((q) => q.agentId)
+            ? await deps.db
+                .select({
+                  agentId: schema.agentRuns.agentId,
+                  runId: schema.agentRuns.id,
+                  status: schema.agentRuns.status,
+                })
+                .from(schema.agentQuestions)
+                .innerJoin(schema.agentRuns, eq(schema.agentRuns.id, schema.agentQuestions.runId))
+                .where(and(eq(schema.agentQuestions.orgId, message.orgId), eq(schema.agentQuestions.id, questionId)))
             : [];
-        const skip = new Set([...referenced, ...steered, ...askers]);
+        const skip = new Set([...referenced, ...steered]);
+        if (asked && asked.status !== "failed") {
+          const { personId } = await runAuthorityById(deps.db, message.orgId, asked.runId);
+          if (!personId || personId === message.authorUserId) skip.add(asked.agentId);
+        }
         await dispatchMentions(deps.db, input, {
           maxHops: deps.maxHops,
           ...(skip.size > 0 ? { onlyAgentIds: message.mentionedAgentIds.filter((id) => !skip.has(id)) } : {}),
